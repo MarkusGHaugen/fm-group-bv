@@ -13,17 +13,22 @@ import json
 import numpy as np
 import streamlit.components.v1 as components
 
-COLORS = {"Strategy": "#83c9ff", "70/30 SPY/AGG": "#0068c9", "SPY": "#ff8c8c",
-          "Buffett Indicator": "#83c9ff", "Threshold": "#ff8c8c"}
-FALLBACK = ["#83c9ff", "#0068c9", "#ff8c8c", "#7defa1", "#ffd16a"]
+COLORS = {  # per theme; the light palette follows the app's colours (design sketch B)
+    "dark": {"Strategy": "#83c9ff", "Signal off": "#9ad1b8", "70/30 SPY/AGG": "#0068c9", "SPY": "#ff8c8c",
+             "Buffett Indicator": "#83c9ff", "Threshold": "#ff8c8c"},
+    "light": {"Strategy": "#2F6F5E", "Signal off": "#7FA99B", "70/30 SPY/AGG": "#1B2A41", "SPY": "#C08A3E",
+              "Buffett Indicator": "#1B2A41", "Threshold": "#B4533C"},
+}
+FALLBACK = {"dark": ["#83c9ff", "#0068c9", "#ff8c8c", "#7defa1", "#ffd16a", "#c9a0ff"],
+            "light": ["#1B2A41", "#2F6F5E", "#C08A3E", "#B4533C", "#6A7FA8", "#8E7CC3"]}
 
 THEMES = {
     "dark": dict(font="#fafafa", grid="rgba(250,250,250,0.10)", box_bg="rgba(20,22,28,0.92)",
                  box_border="rgba(250,250,250,0.25)", spike="rgba(250,250,250,0.6)",
                  shade="rgba(250,250,250,0.06)", dot_edge="#0e1117"),
-    "light": dict(font="#31333f", grid="rgba(49,51,63,0.10)", box_bg="rgba(255,255,255,0.95)",
-                  box_border="rgba(49,51,63,0.25)", spike="rgba(49,51,63,0.6)",
-                  shade="rgba(49,51,63,0.06)", dot_edge="#ffffff"),
+    "light": dict(font="#1B2A41", grid="rgba(27,42,65,0.10)", box_bg="rgba(250,249,245,0.97)",
+                  box_border="rgba(27,42,65,0.22)", spike="rgba(27,42,65,0.55)",
+                  shade="rgba(27,42,65,0.06)", dot_edge="#EFEDE6"),
 }
 
 TEMPLATE = r"""
@@ -178,17 +183,18 @@ Plotly.newPlot(div, traces, layout, config).then(() => {
 """
 
 
-def line_chart(df, title, height=450, pct=False, tickformat=None, ytitle=None, shade=None, theme="dark",
-               decimals=4, suffix="", dashed=(), steps=()):
+def line_chart(df, title, height=450, pct=False, tickformat=None, ytitle=None, shade=None, theme="light",
+               decimals=4, suffix="", dashed=("Signal off",), steps=()):
     """Render df (date index, one column per line) as an interactive chart.
     shade: list of (start, end) dates to shade in the background.
     dashed / steps: column names drawn as dashed lines / step lines."""
-    t = THEMES.get(theme, THEMES["dark"])
+    theme = theme if theme in THEMES else "light"
+    t, colors, fallback = THEMES[theme], COLORS[theme], FALLBACK[theme]
     data = {
         "title": title, "height": height, "pct": pct, "tickformat": tickformat or "", "ytitle": ytitle or "",
         "decimals": decimals, "suffix": suffix,
         "x": [d.strftime("%Y-%m-%d") for d in df.index],
-        "series": [{"name": c, "color": COLORS.get(c, FALLBACK[i % len(FALLBACK)]),
+        "series": [{"name": c, "color": colors.get(c, fallback[i % len(fallback)]),
                     "dash": "dash" if c in dashed else "solid", "shape": "hv" if c in steps else "linear",
                     "y": [None if np.isnan(v) else round(float(v), 6) for v in df[c].values]}
                    for i, c in enumerate(df.columns)],

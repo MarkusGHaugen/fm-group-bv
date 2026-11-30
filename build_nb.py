@@ -1,0 +1,242 @@
+"""Builds the Colab notebook so that its strategy.py cell is identical to strategy.py."""
+import nbformat as nbf
+
+src = open("strategy.py").read()
+nb = nbf.v4.new_notebook()
+md, code = nbf.v4.new_markdown_cell, nbf.v4.new_code_cell
+C = []
+
+C.append(md("""# 2270 Financial Modeling - Group Assignment
+## Growth + Value Multi-Asset Portfolio with a Valuation Signal
+
+**Moodle group:** BV
+**Members:** TODO - name (student number), ...
+
+**Streamlit app:** https://fm-group-bv.streamlit.app
+**GitHub repository:** https://github.com/MarkusGHaugen/fm-group-bv
+
+**How to run:** open in Google Colab (colab.research.google.com) and choose *Runtime → Run all*.
+No files need uploading: data is downloaded through the Yahoo Finance (`yfinance`) and FRED APIs,
+and the cell below writes `strategy.py`, the module that holds all calculations.
+The same `strategy.py` powers the Streamlit app, so app and notebook give identical numbers.
+Figures are also saved as 300-dpi PNG files (folder icon on the left in Colab) for the prospectus.
+
+**Sample:** 3 Jan 2005 – 31 Dec 2025, daily data (set in `START` / `END`).
+
+**Generative-AI disclosure:** TODO - tools used, purpose, and how outputs were checked."""))
+
+C.append(md("## 0. Setup"))
+C.append(code("!pip -q install yfinance quantstats"))
+C.append(code("%%writefile strategy.py\n" + src))
+C.append(code("""import importlib
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import strategy as s
+importlib.reload(s)          # pick up edits to strategy.py when re-running
+
+pd.options.display.float_format = "{:.4f}".format
+plt.rcParams.update({"figure.dpi": 110, "savefig.dpi": 300, "savefig.bbox": "tight"})
+COLORS = {"Strategy": "#1f77b4", "Signal off": "#2ca02c", "70/30 SPY/AGG": "#ff7f0e", "SPY": "#7f7f7f"}
+STYLE = {"Signal off": "--"}
+
+def shade_defensive(ax, signal):
+    for d, reg in signal["regime"].items():
+        if reg == "defensive":
+            ax.axvspan(d, d + pd.DateOffset(years=1), color="grey", alpha=0.12, lw=0)
+
+print("Sample:", s.START, "to", s.END)
+print("Base weights:     ", s.WEIGHTS_BASE)
+print("Defensive weights:", s.WEIGHTS_DEFENSIVE)
+print("Benchmark:        ", s.WEIGHTS_BENCH, "| transaction cost:", s.TC)
+print("Signal: defensive if Buffett Indicator >", s.THRESHOLD_PCTL, "percentile of last", s.WINDOW_YEARS,
+      "years | publication lag:", s.PUB_LAG_DAYS, "days")"""))
+
+C.append(md("""## 1. Data
+Daily adjusted close prices (total return: dividends and splits included; ETF expense ratios are already
+reflected in the prices) from Yahoo Finance. Risk-free rate: 3-month T-bill (FRED `DTB3`), converted
+to a daily rate; on bond-market holidays when stocks trade (e.g. Columbus Day) the previous rate is used.
+Buffett Indicator: market value of nonfinancial corporate equities (FRED `NCBEILQ027S`) / GDP (FRED `GDP`)."""))
+C.append(code("""prices, returns, rf, bi = s.load_all()
+
+raw_rf = s.get_fred(s.FRED_RF, start=s.START, end=s.END)
+rf_filled = int(raw_rf.reindex(prices.index).isna().sum())
+summary = pd.DataFrame({
+    "First date": prices.apply(lambda c: c.first_valid_index().date()),
+    "Last date": prices.apply(lambda c: c.last_valid_index().date()),
+    "Observations": prices.count(),
+    "Missing values": prices.isna().sum(),
+})
+print(f"{len(prices)} trading days, {prices.index[0].date()} to {prices.index[-1].date()}")
+print(f"Risk-free rate: {rf_filled} trading days had no T-bill quote (bond holidays) and use the previous rate")
+print(f"Buffett Indicator: {len(bi)} quarters, {bi.index[0].date()} to {bi.index[-1].date()}")
+summary"""))
+C.append(code("returns.describe().T"))
+
+C.append(md("""## 2. Valuation signal
+Each year, on the first trading day of January, the portfolio is set to **defensive** weights if the
+latest *published* Buffett Indicator is in the **top quartile of its last 20 years**
+(`THRESHOLD_PCTL = 0.75`, `WINDOW_YEARS = 20`), otherwise to **base** weights.
+
+Why a rolling 20-year window: the indicator trends upwards over time (more foreign earnings, higher margins,
+lower rates), so compared with its full history since 1945 the market looks expensive almost every year.
+Twenty years covers two to three business cycles while adapting to that structural shift.
+
+Only information available at the decision date is used:
+- a quarter counts as known only `PUB_LAG_DAYS` = 90 days after the quarter ends. The Fed publishes the Z.1
+  Financial Accounts about ten weeks after quarter end, so each January decision uses the Q3 data investors had
+  in December; the extra weeks are a safety margin for late releases;
+- the threshold uses only the 20 years of data published before the decision date.
+
+Why `NCBEILQ027S` and not the Wilshire 5000: FRED removed all Wilshire index data in June 2024. The market value of
+nonfinancial corporate equities (Fed Financial Accounts, Z.1) is an official, API-accessible proxy available from 1945.
+
+Limitations: FRED serves today's revised values, not the first published ones. Release dates can also slip:
+Q3 2025 data reportedly came out only in January 2026, which would affect a January 2026 decision (outside our sample).
+
+**Signal off** = the same portfolio holding the base weights every year. Comparing it with the strategy shows what the
+signal itself adds."""))
+C.append(code("""rets, signal, details = s.run_all(returns, bi, return_details=True)   # Strategy, Signal off, 70/30, SPY
+
+turnover = details["Strategy"]["turnover"]
+signal_table = signal.copy()
+signal_table["turnover"] = turnover.reindex(signal.index).values      # first row = initial purchase
+print(signal["regime"].value_counts().to_string())
+signal_table"""))
+C.append(code("""hist = s.indicator_history(bi).loc["1995":]
+fig, ax = plt.subplots(figsize=(10, 4.5))
+ax.plot(hist.index, hist["Buffett Indicator"], color="#1f77b4", lw=1.6, label="Buffett Indicator (as published)")
+ax.step(hist.index, hist["Threshold"], where="post", color="#d62728", lw=1.3, ls="--",
+        label=f"Threshold: {s.THRESHOLD_PCTL*100:.0f}th percentile of last {s.WINDOW_YEARS} years")
+mark = {"defensive": ("v", "#d62728"), "base": ("^", "#2ca02c")}
+for reg, (m, c) in mark.items():
+    sel = signal[signal["regime"] == reg]
+    ax.scatter(sel.index, sel["buffett_indicator"], marker=m, color=c, s=45, zorder=3,
+               label=f"January decision: {reg}")
+shade_defensive(ax, signal)
+ax.set_title("Figure 2 - Valuation signal: Buffett Indicator vs rolling threshold")
+ax.set_ylabel("Corporate equities / GDP (%)")
+ax.legend(loc="upper left", fontsize=8)
+fig.savefig("fig2_valuation_signal.png")
+plt.show()"""))
+
+C.append(md("## 3. Backtest: weights and turnover"))
+C.append(code("""detail = details["Strategy"]
+weights_held = details["weights"]
+print("Initial purchase turnover:", round(detail["turnover"].iloc[0], 3))
+print("Ongoing turnover (sum of annual rebalances):", round(detail["turnover"].iloc[1:].sum(), 3))
+print(f'Total transaction costs: {detail["cost"].sum():.4%} of portfolio value')
+
+fig, ax = plt.subplots(figsize=(10, 4))
+weights_held.plot.area(ax=ax, linewidth=0)
+ax.set_title("Portfolio weights held (annual rebalancing, drift in between)")
+ax.set_ylim(0, 1); ax.legend(loc="upper left", ncol=6, fontsize=8)
+fig.savefig("fig_weights.png")
+plt.show()"""))
+
+C.append(md("## 4. Cumulative performance vs benchmarks"))
+C.append(code("""wealth = s.cumulative(rets)
+fig, ax = plt.subplots(figsize=(10, 5))
+for c in wealth.columns:
+    ax.plot(wealth.index, wealth[c], label=c, color=COLORS[c], lw=1.4, ls=STYLE.get(c, "-"))
+shade_defensive(ax, signal)
+ax.axhline(1, color="black", lw=0.5)
+ax.set_title("Figure 1 - Growth of 1 USD (shaded: defensive regime)")
+ax.set_ylabel("Cumulative value (start = 1)")
+ax.legend()
+fig.savefig("fig1_cumulative.png")
+plt.show()
+
+dd = s.drawdown(rets)
+fig, ax = plt.subplots(figsize=(10, 3.5))
+for c in dd.columns:
+    ax.plot(dd.index, dd[c], label=c, color=COLORS[c], lw=1.1, ls=STYLE.get(c, "-"))
+ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:.0%}"))
+ax.set_title("Figure 3 - Drawdown from previous peak")
+ax.legend(loc="lower left")
+fig.savefig("fig3_drawdown.png")
+plt.show()"""))
+
+C.append(md("""## 5. Performance measures
+All measures use daily simple returns. Annualised mean = mean × 252; volatility = std × √252.
+Sharpe uses the daily T-bill rate known at the previous close. Alpha and beta come from the OLS regression of the
+portfolio's excess return on the excess return of the 70/30 benchmark, and separately of the market (SPY); alpha is
+annualised (× 252), **beta is not**. Information ratio = annualised mean active return / tracking error vs 70/30.
+Calmar ratio = CAGR / |max drawdown|. Turnover = sum of absolute weight changes per year and cost drag = trading
+costs per year in basis points, both excluding the initial purchase."""))
+C.append(code("""perf = s.performance_table(rets, rf, details=details)
+perf"""))
+C.append(code("""annual = rets.groupby(rets.index.year).apply(lambda r: (1 + r).prod() - 1)
+annual["Regime"] = signal["regime"].values
+annual["Strategy - 70/30"] = annual["Strategy"] - annual["70/30 SPY/AGG"]
+annual"""))
+
+C.append(md("### Cross-check against `quantstats` (same numbers, different code)"))
+C.append(code("""import quantstats as qs
+p, b = rets["Strategy"], rets["70/30 SPY/AGG"]
+check = pd.DataFrame({
+    "own code": [perf.loc["Annualised volatility", "Strategy"], perf.loc["Max drawdown", "Strategy"],
+                 perf.loc["Information ratio vs 70/30", "Strategy"]],
+    "quantstats": [qs.stats.volatility(p, periods=252), qs.stats.max_drawdown(p),
+                   qs.stats.information_ratio(p, b) * np.sqrt(252)],
+}, index=["Volatility", "Max drawdown", "Information ratio"])
+check   # quantstats' information ratio is not annualised, hence x sqrt(252)"""))
+
+C.append(md("""### Model checks
+Independent checks of the engine, run every time (also shown in the app)."""))
+C.append(code("""checks = pd.Series(s.integrity_checks(rets, signal, details, rf), name="passed")
+assert checks.all(), checks[~checks]
+checks.to_frame()"""))
+
+C.append(md("""## 6. Stress periods
+Return and maximum drawdown inside the main crises of the sample. Peak and trough dates follow the S&P 500
+(financial crisis 9 Oct 2007 – 9 Mar 2009, COVID-19 crash 19 Feb – 23 Mar 2020); calendar years are shown as well."""))
+C.append(code("""crisis = s.crisis_table(rets)
+crisis"""))
+
+C.append(md("""## 7. Sensitivity (robustness of the conclusions)
+How do results change with the look-back window, the threshold percentile and transaction costs? These are robustness
+checks only: the strategy keeps its rule (20 years, 75th percentile, 10 bps). They are also the assumptions users can
+change in the app."""))
+C.append(code("""def summary_row(r_, sig_, det_):
+    m = s.performance(r_["Strategy"], r_["70/30 SPY/AGG"], rf, detail=det_["Strategy"])
+    return {"defensive years": int((sig_["regime"] == "defensive").sum()),
+            "CAGR": m["CAGR"], "Sharpe": m["Sharpe ratio"], "alpha": m["Alpha vs 70/30 (annualised)"],
+            "IR": m["Information ratio vs 70/30"], "max DD": m["Max drawdown"],
+            "cost drag (bps)": m["Cost drag (bps per year)"]}
+
+rows = []
+for window in [10, 20, 30]:
+    for pctl in [0.50, 0.75, 0.90]:
+        r_, sig_, det_ = s.run_all(returns, bi, pctl=pctl, window_years=window, return_details=True)
+        rows.append({"window (years)": window, "threshold pctl": pctl, **summary_row(r_, sig_, det_)})
+r_, sig_, det_ = s.run_all(returns, bi, use_signal=False, return_details=True)    # always base weights
+rows.append({"window (years)": "-", "threshold pctl": "no signal", **summary_row(r_, sig_, det_)})
+print("Window and threshold (10 bps costs)")
+pd.DataFrame(rows)"""))
+C.append(code("""rows = []
+for pctl in [0.65, 0.70, 0.75, 0.80, 0.85]:
+    r_, sig_, det_ = s.run_all(returns, bi, pctl=pctl, return_details=True)
+    rows.append({"threshold pctl": pctl, **summary_row(r_, sig_, det_)})
+print("Threshold percentile (20-year window, 10 bps costs)")
+pd.DataFrame(rows)"""))
+C.append(code("""rows = []
+for bps in [0, 5, 10, 20, 30]:
+    r_, sig_, det_ = s.run_all(returns, bi, tc=bps / 10_000, return_details=True)
+    m70 = s.performance(r_["70/30 SPY/AGG"], r_["70/30 SPY/AGG"], rf, detail=det_["70/30 SPY/AGG"])
+    rows.append({"cost (bps)": bps, **summary_row(r_, sig_, det_), "benchmark CAGR": m70["CAGR"]})
+print("Transaction costs (applied to strategy and 70/30 benchmark)")
+pd.DataFrame(rows)"""))
+
+C.append(md("""## 8. Optional app
+**Streamlit app:** https://fm-group-bv.streamlit.app
+**GitHub repository:** https://github.com/MarkusGHaugen/fm-group-bv
+
+The app imports this exact `strategy.py`. Users can change the threshold percentile, look-back window,
+transaction costs and sample period, or switch the signal off, and see performance against the benchmarks."""))
+
+nb.cells = C
+nb.metadata = {"kernelspec": {"name": "python3", "display_name": "Python 3"},
+               "colab": {"provenance": []}, "language_info": {"name": "python"}}
+nbf.write(nb, "FM_group_BV_backtest.ipynb")
+print("ok", len(C), "cells")

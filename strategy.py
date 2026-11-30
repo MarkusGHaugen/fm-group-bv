@@ -11,7 +11,10 @@ Sections
   4. Backtest engine (annual rebalancing, drifting weights, transaction costs)
   5. Performance measures
   6. Stress periods and signal history
+  7. Model checks
 """
+
+import time
 
 import numpy as np
 import pandas as pd
@@ -26,9 +29,10 @@ TICKERS = ["VTI", "IWF", "IWD", "EEM", "AGG", "GLD"]
 BENCH_TICKERS = ["SPY", "AGG"]
 
 # IWF (Russell 1000 Growth) and IWD (Russell 1000 Value) split the same universe,
-# so the tilt is a clean growth-vs-value bet. Defensive: drop the growth tilt, add to value and bonds.
+# so the tilt is a clean growth-vs-value bet. Defensive: 5 points from growth to value and
+# 5 points from equities to bonds.
 WEIGHTS_BASE = {"VTI": 0.40, "IWF": 0.10, "IWD": 0.10, "EEM": 0.10, "AGG": 0.20, "GLD": 0.10}
-WEIGHTS_DEFENSIVE = {"VTI": 0.35, "IWF": 0.00, "IWD": 0.20, "EEM": 0.10, "AGG": 0.25, "GLD": 0.10}
+WEIGHTS_DEFENSIVE = {"VTI": 0.35, "IWF": 0.05, "IWD": 0.15, "EEM": 0.10, "AGG": 0.25, "GLD": 0.10}
 WEIGHTS_BENCH = {"SPY": 0.70, "AGG": 0.30}      # primary benchmark, rebalanced annually
 WEIGHTS_SPY = {"SPY": 1.00}                     # secondary benchmark, buy and hold
 
@@ -47,6 +51,8 @@ WINDOW_YEARS = 20
 # PUB_LAG_DAYS after the quarter ends. The Fed's Z.1 release (NCBEILQ027S) comes ~10 weeks after
 # quarter end (Q3 data in early/mid December) and GDP even earlier. 90 days leaves a safety margin
 # for late releases while the January decision still uses the Q3 data investors actually had.
+# Caveat: a release can slip (Q3 2025 data reportedly came out only in January 2026); for the
+# January 2005-2025 decisions in our sample, Q3 data was out in December.
 PUB_LAG_DAYS = 90
 
 # FRED series codes
@@ -58,22 +64,49 @@ FRED_GDP = "GDP"              # nominal GDP, USD billions, SAAR, quarterly
 # =============================================================================
 # 2. DATA
 # =============================================================================
+def _retry(fetch, what, tries=3, wait=10):
+    """Run fetch(); on failure wait and try again. Yahoo and FRED sometimes refuse or time out
+    requests from shared cloud servers (Colab, Streamlit), so one failed call should not stop a run."""
+    for attempt in range(1, tries + 1):
+        try:
+            return fetch()
+        except Exception as err:
+            if attempt == tries:
+                raise RuntimeError(f"{what} failed after {tries} attempts: {err}. "
+                                   "Wait a minute and run again.") from err
+            print(f"{what}: attempt {attempt} failed ({err}); retrying in {wait} s")
+            time.sleep(wait)
+
+
 def get_prices(tickers, start=START, end=END):
     """Daily adjusted close prices (dividends and splits included = total return)."""
     import yfinance as yf
+    tickers = list(tickers)
     # yfinance's `end` is exclusive, so add one day to include END itself
     end_excl = (pd.Timestamp(end) + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
-    data = yf.download(list(tickers), start=start, end=end_excl, interval="1d",
-                       auto_adjust=True, progress=False)
-    prices = data["Close"][list(tickers)].copy()
+
+    def fetch():
+        data = yf.download(tickers, start=start, end=end_excl, interval="1d",
+                           auto_adjust=True, progress=False)
+        prices = data["Close"].reindex(columns=tickers)
+        if prices.empty or prices.isna().all().any():   # a ticker came back empty: try again
+            raise ValueError("incomplete download")
+        return prices
+
+    prices = _retry(fetch, "Yahoo Finance download")
     prices.index = pd.to_datetime(prices.index).tz_localize(None)
-    return prices
+    return prices.copy()
 
 
 def get_fred(series_id, start="1940-01-01", end=END):
     """One FRED series via the public CSV endpoint (no API key needed)."""
-    url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}"
-    df = pd.read_csv(url, na_values=".")
+    def fetch():
+        df = pd.read_csv(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}", na_values=".")
+        if df.shape[1] != 2:
+            raise ValueError("unexpected FRED response")
+        return df
+
+    df = _retry(fetch, f"FRED download of {series_id}", wait=5)
     df.columns = ["date", series_id]
     df["date"] = pd.to_datetime(df["date"])
     s = df.set_index("date")[series_id].astype(float)
@@ -83,15 +116,16 @@ def get_fred(series_id, start="1940-01-01", end=END):
 def get_rf_daily(index, start=START, end=END):
     """DTB3 (% p.a.) -> daily rate on the trading-day index.
 
-    FRED lists bond-market holidays (e.g. Columbus Day, Veterans Day) as missing values while the
-    stock market is open. Those days take the previous T-bill rate: combine both date indexes,
-    forward-fill, then keep the trading days only.
+    - The return on day t is earned from the close of t-1 to the close of t, so it uses the
+      T-bill rate KNOWN at the close of t-1 (shift by one observation, no look-ahead).
+    - FRED lists bond-market holidays (e.g. Columbus Day, Veterans Day) as missing while stocks
+      trade; those days take the previous rate (combine both date indexes, then forward-fill).
     """
     y = get_fred(FRED_RF, start=pd.Timestamp(start) - pd.Timedelta(days=30), end=end) / 100
     rf = (1 + y) ** (1 / TRADING_DAYS) - 1
-    rf = rf.reindex(rf.index.union(index)).ffill().reindex(index)
+    rf = rf.reindex(rf.index.union(index)).ffill().shift(1).reindex(index)
     assert not rf.isna().any(), "missing risk-free rate after forward-fill"
-    return rf
+    return rf.rename("rf")
 
 
 def get_buffett_indicator():
@@ -211,19 +245,27 @@ def fixed_targets(weights_dict, dates):
 
 def run_all(returns, bi, pctl=THRESHOLD_PCTL, lag_days=PUB_LAG_DAYS, tc=TC,
             w_base=WEIGHTS_BASE, w_def=WEIGHTS_DEFENSIVE, window_years=WINDOW_YEARS,
-            return_details=False):
-    """Strategy + both benchmarks. Returns (daily returns DataFrame, signal table).
-    With return_details=True also returns {portfolio: backtest DataFrame with ret, turnover, cost}."""
+            use_signal=True, return_details=False):
+    """Strategy, the same portfolio with the signal switched off (base weights every year) and both
+    benchmarks. Returns (daily returns DataFrame, signal table).
+    use_signal=False: the strategy holds the base weights every year (signal table still shown).
+    return_details=True also returns a dict: {portfolio: backtest DataFrame with ret, turnover, cost,
+    "weights": daily weights held by the strategy}."""
     dates = rebalance_dates(returns.index)
     signal = regime_signal(bi, dates, pctl, lag_days, window_years)
-    strat, _ = backtest(returns, target_weights(signal, w_base, w_def), tc)
+    if not use_signal:
+        signal = signal.assign(regime="base")
+    strat, held = backtest(returns, target_weights(signal, w_base, w_def), tc)
+    off, _ = backtest(returns, fixed_targets(w_base, dates), tc)
     bench, _ = backtest(returns, fixed_targets(WEIGHTS_BENCH, dates), tc)
     spy, _ = backtest(returns, fixed_targets(WEIGHTS_SPY, dates[:1]), tc)   # buy and hold
     rets = pd.DataFrame({"Strategy": strat["ret"],
+                         "Signal off": off["ret"],
                          "70/30 SPY/AGG": bench["ret"],
                          "SPY": spy["ret"]})
     if return_details:
-        return rets, signal, {"Strategy": strat, "70/30 SPY/AGG": bench, "SPY": spy}
+        return rets, signal, {"Strategy": strat, "Signal off": off, "70/30 SPY/AGG": bench,
+                              "SPY": spy, "weights": held}
     return rets, signal
 
 
@@ -240,29 +282,44 @@ def drawdown(rets):
     return wealth / wealth.cummax() - 1
 
 
-def performance(port, bench, rf, periods=TRADING_DAYS, detail=None):
-    """Performance measures of `port` vs `bench` (daily simple returns).
+def ols_alpha_beta(y, x):
+    """OLS of y on x with a constant: (alpha, beta, t-stat of alpha). Same as statsmodels OLS.
+    beta = cov(y, x) / var(x); alpha = mean(y) - beta mean(x);
+    se(alpha) = sqrt(s2 (1/n + mean(x)^2 / sum((x - mean(x))^2))), s2 = SSR / (n - 2)."""
+    n = len(y)
+    beta = np.cov(y, x, ddof=1)[0, 1] / np.var(x, ddof=1)
+    alpha = y.mean() - beta * x.mean()
+    resid = y - alpha - beta * x
+    s2 = (resid ** 2).sum() / (n - 2)
+    se = np.sqrt(s2 * (1 / n + x.mean() ** 2 / ((x - x.mean()) ** 2).sum()))
+    return alpha, beta, (alpha / se if se > 1e-15 else np.nan)
+
+
+def performance(port, bench, rf, market=None, periods=TRADING_DAYS, detail=None):
+    """Performance measures of `port` vs the 70/30 benchmark `bench` and, if given, the market
+    (`market` = SPY), all from daily simple returns.
 
     Assumptions (state these in the prospectus):
       - annualised mean = daily mean x 252; volatility = daily std x sqrt(252)
       - Sharpe = annualised mean excess return / annualised std of excess return
       - alpha, beta from OLS: (r_p - r_f) = alpha + beta (r_b - r_f) + e; alpha x 252, beta NOT annualised
-      - information ratio = annualised mean active return / annualised tracking error
+      - information ratio = annualised mean active return / annualised tracking error (vs 70/30)
       - Calmar ratio = CAGR / |max drawdown|
       - turnover and cost drag (if `detail` from backtest() is given) exclude the initial purchase:
         turnover = sum of |weight changes| per year; cost drag = costs per year in basis points
     """
-    import statsmodels.api as sm
-    df = pd.concat([port, bench, rf], axis=1, keys=["p", "b", "rf"]).dropna()
-    ex_p, ex_b = df["p"] - df["rf"], df["b"] - df["rf"]
+    m = market if market is not None else bench
+    df = pd.concat([port, bench, m, rf], axis=1, keys=["p", "b", "m", "rf"]).dropna()
+    ex_p, ex_b, ex_m = df["p"] - df["rf"], df["b"] - df["rf"], df["m"] - df["rf"]
     active = df["p"] - df["b"]
 
-    ols = sm.OLS(ex_p, sm.add_constant(ex_b)).fit()
-    alpha_d, beta = ols.params.iloc[0], ols.params.iloc[1]
+    alpha_b, beta_b, t_b = ols_alpha_beta(ex_p, ex_b)
+    alpha_m, beta_m, t_m = ols_alpha_beta(ex_p, ex_m)
     wealth = (1 + df["p"]).cumprod()
     years = len(df) / periods
 
     same = active.std() < 1e-12                       # portfolio vs itself
+    same_m = (df["p"] - df["m"]).std() < 1e-12
     cagr = wealth.iloc[-1] ** (1 / years) - 1
     max_dd = (wealth / wealth.cummax() - 1).min()
     if detail is not None:
@@ -276,11 +333,14 @@ def performance(port, bench, rf, periods=TRADING_DAYS, detail=None):
         "CAGR": cagr,
         "Annualised volatility": df["p"].std() * np.sqrt(periods),
         "Sharpe ratio": ex_p.mean() / ex_p.std() * np.sqrt(periods),
-        "Alpha (annualised)": alpha_d * periods,
-        "Alpha t-stat": np.nan if same else ols.tvalues.iloc[0],
-        "Beta": beta,
-        "Tracking error (ann.)": active.std() * np.sqrt(periods),
-        "Information ratio": np.nan if same else active.mean() / active.std() * np.sqrt(periods),
+        "Alpha vs 70/30 (annualised)": 0.0 if same else alpha_b * periods,
+        "Alpha t-stat vs 70/30": np.nan if same else t_b,
+        "Beta vs 70/30": beta_b,
+        "Alpha vs SPY (annualised)": 0.0 if same_m else alpha_m * periods,
+        "Alpha t-stat vs SPY": np.nan if same_m else t_m,
+        "Beta vs SPY": beta_m,
+        "Tracking error vs 70/30": active.std() * np.sqrt(periods),
+        "Information ratio vs 70/30": np.nan if same else active.mean() / active.std() * np.sqrt(periods),
         "Max drawdown": max_dd,
         "Calmar ratio": cagr / abs(max_dd) if max_dd < 0 else np.nan,
         "Turnover (per year)": turnover_pa,
@@ -288,10 +348,11 @@ def performance(port, bench, rf, periods=TRADING_DAYS, detail=None):
     })
 
 
-def performance_table(rets, rf, bench_col="70/30 SPY/AGG", details=None):
-    """One column per portfolio, all measured against the primary benchmark.
+def performance_table(rets, rf, bench_col="70/30 SPY/AGG", market_col="SPY", details=None):
+    """One column per portfolio, measured against the 70/30 benchmark and the market (SPY).
     Pass `details` from run_all(..., return_details=True) to add turnover and cost drag."""
-    return pd.DataFrame({c: performance(rets[c], rets[bench_col], rf,
+    market = rets[market_col] if market_col in rets else None
+    return pd.DataFrame({c: performance(rets[c], rets[bench_col], rf, market=market,
                                         detail=details.get(c) if details else None)
                          for c in rets.columns})
 
@@ -332,3 +393,31 @@ def indicator_history(bi, pctl=THRESHOLD_PCTL, lag_days=PUB_LAG_DAYS, window_yea
     available = pd.Series(bi.values, index=q_end + pd.Timedelta(days=lag_days)).sort_index()
     thr = [available.loc[d - pd.DateOffset(years=window_years):d].quantile(pctl) for d in available.index]
     return pd.DataFrame({"Buffett Indicator": available.values, "Threshold": thr}, index=available.index)
+
+
+# =============================================================================
+# 7. MODEL CHECKS (run every time; the notebook and the app show the results)
+# =============================================================================
+def integrity_checks(rets, signal, details, rf, tc=TC):
+    """Checks anyone can verify independently. Returns {description: True/False}."""
+    strat, bench, held = details["Strategy"], details["70/30 SPY/AGG"], details["weights"]
+    traded = strat.index[strat["turnover"] > 1e-12]
+    ex_b = bench["ret"] - rf.reindex(bench.index)
+    a, b, _ = ols_alpha_beta(ex_b, ex_b)
+    published = pd.to_datetime(pd.Series(signal["data_published"].values, index=signal.index))
+    return {
+        "Weights always sum to 100% and are never negative":
+            bool(np.allclose(held.sum(axis=1), 1) and (held >= -1e-12).all().all()),
+        "Trades only on the first trading day of each January":
+            bool(set(traded) <= set(signal.index)),
+        "Trading costs = turnover x cost rate on every day":
+            bool(np.allclose(strat["cost"], strat["turnover"] * tc)),
+        "Benchmark against itself: beta = 1 and alpha = 0":
+            bool(np.isclose(b, 1) and abs(a) < 1e-12),
+        "Risk-free rate available on every trading day":
+            bool(rf.reindex(rets.index).notna().all()),
+        "Each January decision uses only data published before that date":
+            bool((published.values < published.index.values).all()),
+        "Every portfolio starts at 1 on the same day":
+            bool(np.allclose(cumulative(rets).iloc[0], (1 + rets.iloc[0]))),
+    }

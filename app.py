@@ -3,7 +3,10 @@ Streamlit app - Growth + Value Multi-Asset Portfolio (2270 Financial Modeling, G
 
 Run locally:   pip install -r requirements.txt && streamlit run app.py
 All calculations come from strategy.py, the same module the notebook uses.
-With the default settings the app reproduces the notebook's numbers.
+With the default settings (the prospectus base case) the app reproduces the notebook's numbers.
+
+Pages: Overview (everything a client needs on one page) and, for those who want to go deeper,
+Results, Risk & crises, The signal, Portfolio and Method.
 """
 import hashlib
 
@@ -13,14 +16,23 @@ import streamlit as st
 import strategy as s
 from charts import line_chart
 
-st.set_page_config(page_title="Growth + Value Portfolio", layout="wide")
+st.set_page_config(page_title="Growth + Value Portfolio", page_icon=":material/eco:", layout="wide")
 
-# Phone-friendly tweaks (screens under 640 px only; the desktop layout is unchanged)
 st.markdown("""<style>
+@import url('https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,500;8..60,600&display=swap');
+h1, h2, h3 { font-family: 'Source Serif 4', Georgia, serif !important; font-weight: 600 !important; }
+.badge { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 0.75rem; font-weight: 600;
+         letter-spacing: 0.04em; }
+.badge.base { background: #D7E7E0; color: #1F4D41; }
+.badge.custom { background: #F1E0C8; color: #7A4A12; }
+.badge.def { background: #F3D9D2; color: #8A2F1E; }
+.badge.ok { background: #D7E7E0; color: #1F4D41; }
+.lead { font-size: 1.05rem; line-height: 1.55; max-width: 60rem; }
+.muted { opacity: 0.72; font-size: 0.875rem; }
 .only-mobile { display: none; }
 @media (max-width: 640px) {
   h1 { font-size: 1.75rem !important; line-height: 1.2 !important; }
-  h3 { font-size: 1.2rem !important; }
+  h2, h3 { font-size: 1.2rem !important; }
   [data-testid="stMetricValue"] { font-size: 1.6rem !important; }
   .block-container { padding-left: 0.9rem !important; padding-right: 0.9rem !important; padding-top: 2.5rem !important; }
   .only-desktop { display: none; }
@@ -28,7 +40,20 @@ st.markdown("""<style>
 }
 </style>""", unsafe_allow_html=True)
 
+ETF_INFO = {
+    "VTI": ("Vanguard Total Stock Market", "The whole US stock market: several thousand large, mid and small companies"),
+    "IWF": ("iShares Russell 1000 Growth", "US growth stocks: fast-growing, highly valued, heavy in technology"),
+    "IWD": ("iShares Russell 1000 Value", "US value stocks: lower valuations, more finance, health care and energy"),
+    "EEM": ("iShares MSCI Emerging Markets", "Companies in China, Taiwan, India, South Korea, Brazil and others"),
+    "AGG": ("iShares Core US Aggregate Bond", "Investment-grade US bonds: Treasuries, mortgage bonds, corporates"),
+    "GLD": ("SPDR Gold Shares", "Physical gold bars held in vaults"),
+}
+PORTFOLIOS = ["Strategy", "Signal off", "70/30 SPY/AGG", "SPY"]
 
+
+# =============================================================================
+# DATA AND ASSUMPTIONS (shared by every page)
+# =============================================================================
 @st.cache_data(ttl=24 * 3600, show_spinner="Downloading data from Yahoo Finance and FRED...")
 def load(tickers, start, end, code_version):
     # arguments are the cache key: any change to strategy.py (or its tickers/dates) downloads fresh data
@@ -36,104 +61,298 @@ def load(tickers, start, end, code_version):
 
 
 code_version = hashlib.md5(open(s.__file__, "rb").read()).hexdigest()
-prices, returns_full, rf_full, bi = load(tuple(sorted(set(s.TICKERS) | set(s.BENCH_TICKERS))), s.START, s.END,
-                                         code_version)
+try:
+    prices, returns_full, rf_full, bi = load(tuple(sorted(set(s.TICKERS) | set(s.BENCH_TICKERS))),
+                                             s.START, s.END, code_version)
+except Exception as err:                       # a data source is temporarily down
+    st.error(f"Could not download the data ({err}). Please reload the page in a minute.")
+    st.stop()
 
-# --- Sidebar: assumptions the investor can change ---------------------------
-st.sidebar.header("Assumptions")
-use_signal = st.sidebar.toggle("Use valuation signal", value=True,
-                               help="Off = always hold the base weights.")
-pctl = st.sidebar.slider("Defensive when Buffett Indicator is above this percentile of its recent history",
-                         0.10, 0.95, float(s.THRESHOLD_PCTL), 0.05, disabled=not use_signal)
-window = st.sidebar.select_slider("Look-back window for the threshold (years)", options=[10, 15, 20, 25, 30],
-                                  value=s.WINDOW_YEARS, disabled=not use_signal)
-tc_bps = st.sidebar.slider("Transaction cost (bps of traded value)", 0, 50, int(s.TC * 10_000), 1)
-years = sorted(returns_full.index.year.unique())
-y0, y1 = st.sidebar.select_slider("Sample period", options=years, value=(years[0], years[-1]))
+YEARS = [int(y) for y in sorted(returns_full.index.year.unique())]
+DEFAULTS = {"use_signal": True, "pctl": float(s.THRESHOLD_PCTL), "window": s.WINDOW_YEARS,
+            "tc_bps": int(round(s.TC * 10_000)), "period": (YEARS[0], YEARS[-1])}
+for k, v in DEFAULTS.items():
+    st.session_state.setdefault(k, v)
 
-# --- Run the backtest on the chosen sample ----------------------------------
+
+def reset():
+    for k, v in DEFAULTS.items():
+        st.session_state[k] = v
+
+
+with st.sidebar:
+    st.markdown("### Your assumptions")
+    use_signal = st.toggle("Use the valuation signal", key="use_signal",
+                           help="Off: the portfolio holds the base weights every year.")
+    pctl = st.slider("Defensive when the market is above this percentile of its recent history",
+                     0.10, 0.95, step=0.05, key="pctl", disabled=not use_signal)
+    window = st.select_slider("Look-back window (years)", options=[10, 15, 20, 25, 30], key="window",
+                              disabled=not use_signal)
+    tc_bps = st.slider("Trading cost (basis points)", 0, 50, step=1, key="tc_bps",
+                       help="Charged on every buy and sell, for the strategy and the benchmarks. 10 bps = 0.10%.")
+    y0, y1 = st.slider("Backtest period", YEARS[0], YEARS[-1], key="period")
+    is_default = all(st.session_state[k] == v for k, v in DEFAULTS.items())
+    st.button("Reset to the prospectus base case", on_click=reset, disabled=is_default, width="stretch")
+    st.caption("Data: Yahoo Finance and FRED, downloaded live and refreshed daily.")
+
+if y1 - y0 < 2:
+    st.error("Please choose a backtest period of at least three calendar years.")
+    st.stop()
+
 returns = returns_full.loc[str(y0):str(y1)].copy()
 returns.iloc[0] = 0.0                          # first day = initial purchase
 rf = rf_full.loc[returns.index]
-w_def = s.WEIGHTS_DEFENSIVE if use_signal else s.WEIGHTS_BASE
-rets, signal, details = s.run_all(returns, bi, pctl=pctl, tc=tc_bps / 10_000, w_def=w_def, window_years=window,
-                                  return_details=True)
-if not use_signal:
-    signal["regime"] = "base"
+rets, signal, details = s.run_all(returns, bi, pctl=pctl, tc=tc_bps / 10_000, window_years=window,
+                                  use_signal=use_signal, return_details=True)
+SHOWN = PORTFOLIOS if use_signal else ["Strategy", "70/30 SPY/AGG", "SPY"]
+rets = rets[SHOWN]
 perf = s.performance_table(rets, rf, details=details)
-
-# --- Layout -------------------------------------------------------------------
-st.title("Growth + Value Multi-Asset Portfolio")
-st.caption("70% equities / 20% bonds / 10% gold, rebalanced every January. "
-           "When the market looks expensive, the portfolio shifts from growth to value and from stocks to bonds. "
-           "Historical backtest, not a forecast.")
-
-c1, c2, c3, c4 = st.columns(4)
-c1.metric("Annual return (strategy)", f'{perf.loc["Annualised mean return", "Strategy"]:.2%}',
-          f'{perf.loc["Annualised mean return", "Strategy"] - perf.loc["Annualised mean return", "70/30 SPY/AGG"]:+.2%} vs 70/30')
-c2.metric("Volatility", f'{perf.loc["Annualised volatility", "Strategy"]:.2%}')
-c3.metric("Sharpe ratio", f'{perf.loc["Sharpe ratio", "Strategy"]:.2f}',
-          f'{perf.loc["Sharpe ratio", "Strategy"] - perf.loc["Sharpe ratio", "70/30 SPY/AGG"]:+.2f} vs 70/30')
-c4.metric("Max drawdown", f'{perf.loc["Max drawdown", "Strategy"]:.1%}')
-
-# Interactive charts: scroll to zoom, hover for a dotted date line, dots and a value box (see charts.py)
-try:
-    theme = st.context.theme.type or "dark"
-except Exception:
-    theme = "dark"
-shade = [(d, d + pd.DateOffset(years=1)) for d, reg in signal["regime"].items() if reg == "defensive"]
-line_chart(s.cumulative(rets), "Growth of 1 USD (shaded: defensive years)", height=480,
-           ytitle="Value", shade=shade, theme=theme)
-line_chart(s.drawdown(rets), "Drawdown from previous peak", height=420, pct=True, tickformat=".0%",
-           theme=theme)
-hist = s.indicator_history(bi, pctl=pctl, window_years=window).loc[str(y0 - 10):str(y1 + 1)]
-hist.columns = ["Buffett Indicator", "Threshold"]
-line_chart(hist, f"Valuation signal: Buffett Indicator vs {pctl * 100:.0f}th percentile of last {window} years "
-           "(as published; shaded: defensive years)", height=420, ytitle="Corporate equities / GDP (%)",
-           decimals=1, suffix="%", dashed=["Threshold"], steps=["Threshold"], shade=shade, theme=theme)
-st.markdown(
-    '<p style="font-size: 0.875rem; opacity: 0.7">'
-    '<span class="only-desktop">Scroll to zoom, drag to move the chart, double-click to reset (box zoom is in the chart '
-    'toolbar). Shift + drag: right/left zooms in/out on time, up/down zooms in/out on height.</span>'
-    '<span class="only-mobile">Tap a chart to see the values on that date. Open the sidebar (top left) to change '
-    'the assumptions.</span></p>', unsafe_allow_html=True)
-
-left, right = st.columns([3, 2])
-with left:
-    st.subheader("Performance measures")
-    pct_rows = ["Annualised mean return", "CAGR", "Annualised volatility", "Alpha (annualised)",
-                "Tracking error (ann.)", "Max drawdown", "Turnover (per year)"]
-    shown = perf.copy().astype(object)
-    for r in shown.index:
-        fmt = (lambda v: f"{v:.2%}") if r in pct_rows else (
-              (lambda v: f"{v:.1f}") if r == "Cost drag (bps per year)" else (lambda v: f"{v:.2f}"))
-        shown.loc[r] = ["-" if pd.isna(v) else fmt(v) for v in perf.loc[r]]
-    st.dataframe(shown, width="stretch")
-    st.caption("Alpha, beta and information ratio are measured against the 70/30 SPY/AGG benchmark. "
-               "Beta is not annualised. Risk-free rate: 3-month T-bill. Calmar = CAGR / |max drawdown|. "
-               "Turnover and cost drag exclude the initial purchase.")
-with right:
-    st.subheader("Regime each year")
-    st.dataframe(signal[["buffett_indicator", "threshold", "regime"]].rename(
-        index=lambda d: d.year).style.format({"buffett_indicator": "{:.0f}%", "threshold": "{:.0f}%"}),
-        width="stretch", height=400)
-
-st.subheader("Stress periods")
 crisis = s.crisis_table(rets)
-if crisis.empty:
-    st.caption("No stress period falls inside the selected sample.")
-else:
-    crisis.index = [f"{period} – {metric}" for period, metric in crisis.index]
-    st.dataframe(crisis.style.format("{:.1%}"), width="stretch")
-    st.caption("Return and maximum drawdown inside each period. Financial crisis and COVID-19 dates follow "
-               "the S&P 500 peak and trough.")
+shade = [(d, d + pd.DateOffset(years=1)) for d, reg in signal["regime"].items() if reg == "defensive"]
+try:
+    THEME = st.context.theme.type or "light"
+except Exception:
+    THEME = "light"
 
-with st.expander("Portfolio weights and method"):
-    st.dataframe(pd.DataFrame({"Base": s.WEIGHTS_BASE, "Defensive": s.WEIGHTS_DEFENSIVE}).style.format("{:.0%}"))
+
+# =============================================================================
+# HELPERS
+# =============================================================================
+def pct(v, d=1):
+    return "–" if pd.isna(v) else f"{v:.{d}%}"
+
+
+def header(title, subtitle):
+    badge = ('<span class="badge base">PROSPECTUS BASE CASE</span>' if is_default
+             else '<span class="badge custom">YOUR OWN ASSUMPTIONS</span>')
+    st.markdown(badge, unsafe_allow_html=True)
+    st.title(title)
+    st.markdown(f'<p class="lead">{subtitle}</p>', unsafe_allow_html=True)
+
+
+def chart_help():
     st.markdown(
-        "- Data: Yahoo Finance daily adjusted prices (total return); FRED for T-bill (DTB3), "
-        "corporate equities (NCBEILQ027S) and GDP.\n"
-        f"- Signal uses only data published before each January decision "
-        f"(publication lag {s.PUB_LAG_DAYS} days; threshold from the previous {window} years of data).\n"
-        "- Costs are charged on the initial purchase and every rebalance, for the strategy and the 70/30 benchmark.\n"
-        "- Past performance does not guarantee future results.")
+        '<p class="muted"><span class="only-desktop">Hover for values. Scroll to zoom, drag to move, double-click '
+        'to reset. Shift + drag: right/left zooms in/out on time, up/down on height.</span>'
+        '<span class="only-mobile">Tap a chart to see the values on that date. Open the menu (top left) to change '
+        'the assumptions or the page.</span></p>', unsafe_allow_html=True)
+
+
+PCT_ROWS = {"Annualised mean return", "CAGR", "Annualised volatility", "Alpha vs 70/30 (annualised)",
+            "Alpha vs SPY (annualised)", "Tracking error vs 70/30", "Max drawdown", "Turnover (per year)"}
+
+
+def formatted(table):
+    out = table.astype(object).copy()
+    for r in table.index:
+        for c in table.columns:
+            v = table.loc[r, c]
+            out.loc[r, c] = ("–" if pd.isna(v) else f"{v:.2%}" if r in PCT_ROWS
+                             else f"{v:.1f}" if r == "Cost drag (bps per year)" else f"{v:.2f}")
+    return out
+
+
+def crisis_display(table):
+    t = table.copy()
+    t.index = [f"{period} – {metric.lower()}" for period, metric in t.index]
+    return t.style.format("{:.1%}")
+
+
+def growth_chart(height=480):
+    line_chart(s.cumulative(rets), "Growth of 1 USD (shaded: defensive years)", height=height,
+               ytitle="Value of 1 USD", shade=shade, theme=THEME)
+
+
+S, B, M = "Strategy", "70/30 SPY/AGG", "SPY"
+
+
+# =============================================================================
+# PAGES
+# =============================================================================
+def page_overview():
+    header("Growth + Value Portfolio",
+           "A simple ETF portfolio for young investors with a long horizon: 70% stocks, 20% bonds and 10% gold, "
+           "rebalanced every January. When US stocks look expensive, it moves a little from growth to value "
+           f"stocks and from stocks to bonds. Backtest {y0}–{y1}, after trading costs. Not a forecast.")
+
+    c = st.columns(4)
+    c[0].metric("Growth per year", pct(perf.loc["CAGR", S], 2),
+                f'{(perf.loc["CAGR", S] - perf.loc["CAGR", B]) * 100:+.2f} pts vs 70/30', border=True,
+                help="Compound annual growth rate: the rate the money actually grew at.")
+    c[1].metric("Ups and downs (volatility)", pct(perf.loc["Annualised volatility", S]),
+                f'{(perf.loc["Annualised volatility", S] - perf.loc["Annualised volatility", B]) * 100:+.1f} pts vs 70/30',
+                delta_color="inverse", border=True, help="How much the yearly return swings. Lower = smoother.")
+    c[2].metric("Reward for risk (Sharpe)", f'{perf.loc["Sharpe ratio", S]:.2f}',
+                f'{perf.loc["Sharpe ratio", S] - perf.loc["Sharpe ratio", B]:+.2f} vs 70/30', border=True,
+                help="Return above the T-bill rate per unit of risk. Higher is better.")
+    c[3].metric("Worst fall", pct(perf.loc["Max drawdown", S]),
+                f'{(perf.loc["Max drawdown", S] - perf.loc["Max drawdown", B]) * 100:+.1f} pts vs 70/30', border=True,
+                help="Largest drop from a previous peak.")
+
+    growth_chart()
+    chart_help()
+
+    left, right = st.columns([3, 2], gap="medium")
+    with left:
+        st.subheader("In plain words")
+        w = s.cumulative(rets).iloc[-1] * 10_000
+        lines = [
+            f"**$10,000** invested in January {y0} grew to **${w[S]:,.0f}**, against ${w[B]:,.0f} in a simple "
+            f"70/30 fund and ${w[M]:,.0f} in the S&P 500 (SPY).",
+            f"The worst fall was **{pct(perf.loc['Max drawdown', S])}**, against {pct(perf.loc['Max drawdown', B])} "
+            f"for 70/30 and {pct(perf.loc['Max drawdown', M])} for the S&P 500.",
+        ]
+        t = perf.loc["Alpha t-stat vs 70/30", S]
+        lines.append(f"The extra return over 70/30 (alpha) is {pct(perf.loc['Alpha vs 70/30 (annualised)', S], 2)} "
+                     f"a year, t = {t:.2f}: " + ("statistically significant." if abs(t) >= 2
+                                                 else "too small to tell apart from luck."))
+        if use_signal:
+            better = perf.loc["CAGR", "Signal off"] > perf.loc["CAGR", S]
+            lines.append(f"Without the signal (base weights every year) it would have grown "
+                         f"{pct(perf.loc['CAGR', 'Signal off'], 2)} a year, so the signal "
+                         + ("cost some return in this period." if better else "added return in this period."))
+        st.markdown("\n".join(f"- {x}" for x in lines))
+    with right:
+        last = signal.iloc[-1]
+        with st.container(border=True):
+            st.markdown(f"**Signal for {signal.index[-1].year}**")
+            if use_signal:
+                cls = "def" if last["regime"] == "defensive" else "base"
+                st.markdown(f'<span class="badge {cls}">{last["regime"].upper()}</span>', unsafe_allow_html=True)
+                st.markdown(f"Stock market value / GDP was **{last['buffett_indicator']:.0f}%**, against a threshold "
+                            f"of **{last['threshold']:.0f}%** (the {pctl * 100:.0f}th percentile of the last "
+                            f"{window} years).")
+            else:
+                st.markdown("The signal is switched off: the portfolio holds the base weights every year.")
+            st.page_link(P["signal"], label="How the signal works", icon=":material/arrow_forward:")
+
+    st.subheader("Go deeper")
+    g = st.columns(5)
+    for col, (page, label) in zip(g, [(P["results"], "All results"), (P["risk"], "Risk and crises"),
+                                       (P["signal"], "The signal"), (P["portfolio"], "The portfolio"),
+                                       (P["method"], "Method and checks")]):
+        with col:
+            st.page_link(page, label=label, icon=":material/arrow_forward:")
+
+
+def page_results():
+    header("Results", f"All performance measures, {y0}–{y1}, after trading costs. "
+                      "Signal off = the same portfolio with base weights every year.")
+    growth_chart(height=440)
+    chart_help()
+    st.subheader("Performance measures")
+    st.dataframe(formatted(perf), width="stretch", height=600)
+    with st.expander("What the measures mean"):
+        st.markdown(
+            "- **Annualised mean return** = average daily return × 252. **CAGR** = the rate the money actually grew at.\n"
+            "- **Volatility** = standard deviation of daily returns × √252: how much the return swings.\n"
+            "- **Sharpe ratio** = return above the T-bill rate per unit of volatility.\n"
+            "- **Alpha and beta** come from a regression of daily excess returns on the 70/30 benchmark, and separately "
+            "on the S&P 500 (SPY). Alpha is annualised (× 252); beta is not. |t| below 2: alpha cannot be told apart "
+            "from luck.\n"
+            "- **Tracking error** = how far returns stray from 70/30; **information ratio** = extra return per unit "
+            "of tracking error.\n"
+            "- **Max drawdown** = largest fall from a previous peak; **Calmar** = CAGR / |max drawdown|.\n"
+            "- **Turnover** and **cost drag** = how much is traded and what it costs each year, excluding the "
+            "initial purchase.")
+    st.subheader("Year by year")
+    annual = rets.groupby(rets.index.year).apply(lambda r: (1 + r).prod() - 1)
+    annual.insert(0, "Regime", signal["regime"].values)
+    st.dataframe(annual.style.format({c: "{:.1%}" for c in rets.columns}), width="stretch")
+
+
+def page_risk():
+    header("Risk and crises", "How deep the falls were, and how the portfolio did in the big sell-offs.")
+    line_chart(s.drawdown(rets), "Drawdown from previous peak", height=440, pct=True, tickformat=".0%",
+               theme=THEME)
+    chart_help()
+    c = st.columns(3)
+    c[0].metric("Worst fall (strategy)", pct(perf.loc["Max drawdown", S]), border=True)
+    c[1].metric("Worst fall (70/30)", pct(perf.loc["Max drawdown", B]), border=True)
+    c[2].metric("Worst fall (S&P 500)", pct(perf.loc["Max drawdown", M]), border=True)
+    st.subheader("Stress periods")
+    if crisis.empty:
+        st.caption("No stress period falls inside the selected sample.")
+    else:
+        st.dataframe(crisis_display(crisis), width="stretch")
+        st.caption("Return and largest fall inside each period. Financial crisis and COVID-19 dates follow the "
+                   "S&P 500 peak and trough.")
+
+
+def page_signal():
+    header("The valuation signal", "Each January the portfolio checks whether US stocks look expensive.")
+    st.markdown(
+        f"1. **Measure:** the market value of US companies divided by GDP (the Buffett Indicator).\n"
+        f"2. **Compare:** is the latest published value above the {pctl * 100:.0f}th percentile of its values over "
+        f"the last {window} years? Then the market counts as expensive.\n"
+        f"3. **Act:** expensive → defensive weights (5 points from growth to value and 5 points from stocks to bonds); "
+        f"otherwise base weights.\n\n"
+        f"Only data published before each decision is used: a quarter counts as known {s.PUB_LAG_DAYS} days after it "
+        f"ends, so the January decision uses the third-quarter figures.")
+    hist = s.indicator_history(bi, pctl=pctl, window_years=window).loc[str(y0 - 10):str(y1 + 1)]
+    line_chart(hist, f"Buffett Indicator vs {pctl * 100:.0f}th percentile of last {window} years "
+               "(as published; shaded: defensive years)", height=440, ytitle="Corporate equities / GDP (%)",
+               decimals=1, suffix="%", dashed=["Threshold"], steps=["Threshold"], shade=shade, theme=THEME)
+    chart_help()
+    st.subheader("Decision each January")
+    table = signal.copy()
+    table["turnover"] = details["Strategy"]["turnover"].reindex(signal.index).values
+    table.index = table.index.year
+    st.dataframe(table.rename(columns={"data_published": "Data known since", "buffett_indicator": "Indicator",
+                                       "threshold": "Threshold", "regime": "Regime", "turnover": "Traded"})
+                 .style.format({"Indicator": "{:.0f}%", "Threshold": "{:.0f}%", "Traded": "{:.0%}"}),
+                 width="stretch")
+    st.caption("Traded = share of the portfolio bought or sold that January (the first year is the initial purchase).")
+
+
+def page_portfolio():
+    header("The portfolio", "Six low-cost ETFs. The signal only changes the growth/value split and 5 points of bonds.")
+    rows = [{"ETF": t, "Fund": ETF_INFO[t][0], "What it holds": ETF_INFO[t][1],
+             "Base": s.WEIGHTS_BASE[t], "Defensive": s.WEIGHTS_DEFENSIVE[t]} for t in s.TICKERS]
+    st.dataframe(pd.DataFrame(rows).set_index("ETF").style.format({"Base": "{:.0%}", "Defensive": "{:.0%}"}),
+                 width="stretch")
+    st.caption("Benchmarks: 70/30 = 70% SPY (S&P 500) and 30% AGG, rebalanced every January; SPY = 100% S&P 500.")
+    line_chart(details["weights"], "Weights held (rebalanced each January, drifting in between)", height=420,
+               pct=True, tickformat=".0%", theme=THEME, dashed=())
+    chart_help()
+
+
+def page_method():
+    header("Method and checks", "How the numbers are made, and what to keep in mind.")
+    st.subheader("Model checks")
+    checks = s.integrity_checks(rets, signal, details, rf, tc_bps / 10_000)
+    for name, ok in checks.items():
+        st.markdown(f"{':material/check_circle:' if ok else ':material/cancel:'} {name}")
+    st.subheader("Data and assumptions")
+    st.markdown(
+        "- Daily adjusted prices from Yahoo Finance (dividends included, fund fees already in the price); "
+        "3-month T-bill (DTB3), corporate equities (NCBEILQ027S) and GDP from FRED.\n"
+        "- Trades at the close of the first trading day of each January; weights drift in between.\n"
+        f"- Trading costs of {tc_bps} bps on every buy and sell, including the initial purchase, for all portfolios.\n"
+        "- Annualised mean = daily mean × 252; volatility = daily standard deviation × √252; beta not annualised. "
+        "The risk-free rate for each day is the T-bill rate known at the previous close.\n"
+        "- Taxes are not modelled (we assume a tax-free account such as a Roth IRA).")
+    st.subheader("Limitations")
+    st.markdown(
+        "- **Past results:** a backtest is not a forecast; a different period can give a different answer.\n"
+        "- **Revised data:** FRED serves today's revised GDP and market values, not the first published figures.\n"
+        "- **Release dates:** we assume third-quarter data is out within 90 days. Releases can slip "
+        "(Q3 2025 data reportedly came out only in January 2026).\n"
+        "- **Hindsight:** the ETFs exist today and were chosen knowing how growth and technology did after 2005.\n"
+        "- **Choice of rule:** the threshold was chosen on economic grounds; the notebook shows how results change "
+        "with other windows and percentiles.")
+    st.subheader("Code")
+    st.markdown("- GitHub: https://github.com/MarkusGHaugen/fm-group-bv\n"
+                "- Notebook (Colab): https://colab.research.google.com/github/MarkusGHaugen/fm-group-bv/blob/main/"
+                "FM_group_BV_backtest.ipynb")
+
+
+P = {
+    "overview": st.Page(page_overview, title="Overview", icon=":material/space_dashboard:", default=True),
+    "results": st.Page(page_results, title="Results", icon=":material/monitoring:", url_path="results"),
+    "risk": st.Page(page_risk, title="Risk and crises", icon=":material/shield:", url_path="risk"),
+    "signal": st.Page(page_signal, title="The signal", icon=":material/speed:", url_path="signal"),
+    "portfolio": st.Page(page_portfolio, title="The portfolio", icon=":material/pie_chart:", url_path="portfolio"),
+    "method": st.Page(page_method, title="Method and checks", icon=":material/verified:", url_path="method"),
+}
+st.navigation(list(P.values())).run()
