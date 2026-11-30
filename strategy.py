@@ -21,11 +21,13 @@ import pandas as pd
 START = "2005-01-03"          # first trading day of 2005 (GLD exists from Nov 2004)
 END = "2025-12-31"            # last day of the sample (inclusive)
 
-TICKERS = ["VTI", "QQQ", "IWD", "EEM", "AGG", "GLD"]
+TICKERS = ["VTI", "IWF", "IWD", "EEM", "AGG", "GLD"]
 BENCH_TICKERS = ["SPY", "AGG"]
 
-WEIGHTS_BASE = {"VTI": 0.40, "QQQ": 0.10, "IWD": 0.10, "EEM": 0.10, "AGG": 0.20, "GLD": 0.10}
-WEIGHTS_DEFENSIVE = {"VTI": 0.35, "QQQ": 0.05, "IWD": 0.15, "EEM": 0.10, "AGG": 0.25, "GLD": 0.10}
+# IWF (Russell 1000 Growth) and IWD (Russell 1000 Value) split the same universe,
+# so the tilt is a clean growth-vs-value bet. Defensive: drop the growth tilt, add to value and bonds.
+WEIGHTS_BASE = {"VTI": 0.40, "IWF": 0.10, "IWD": 0.10, "EEM": 0.10, "AGG": 0.20, "GLD": 0.10}
+WEIGHTS_DEFENSIVE = {"VTI": 0.35, "IWF": 0.00, "IWD": 0.20, "EEM": 0.10, "AGG": 0.25, "GLD": 0.10}
 WEIGHTS_BENCH = {"SPY": 0.70, "AGG": 0.30}      # primary benchmark, rebalanced annually
 WEIGHTS_SPY = {"SPY": 1.00}                     # secondary benchmark, buy and hold
 
@@ -33,11 +35,13 @@ TC = 0.0010                   # 10 bps of traded value, on every buy and sell
 TRADING_DAYS = 252
 
 # --- Signal settings --------------------------------------------------------
-# TODO (group decision): when is the market "expensive"?
-# Placeholder rule: defensive if the latest PUBLISHED Buffett Indicator is above
-# the THRESHOLD_PCTL percentile of its own history up to that date (expanding window,
-# so no future data is used).
-THRESHOLD_PCTL = 0.50
+# The market is "expensive" when the latest PUBLISHED Buffett Indicator is above the
+# THRESHOLD_PCTL percentile of its values over the previous WINDOW_YEARS years.
+# A rolling window (not the full history since 1945) adapts to the indicator's structural
+# upward trend (foreign earnings, higher margins, lower rates); 20 years covers 2-3 cycles.
+# Top quartile (0.75): defensive is the exception, used only when clearly expensive.
+THRESHOLD_PCTL = 0.75
+WINDOW_YEARS = 20
 # The quarterly data is published with a delay. A quarter is treated as known only
 # PUB_LAG_DAYS after the quarter ends (Fed Z.1 release ~10 weeks; 120 days is conservative).
 PUB_LAG_DAYS = 120
@@ -111,7 +115,7 @@ def rebalance_dates(index):
     return pd.DatetimeIndex(s.groupby(index.year).first().values)
 
 
-def regime_signal(bi, dates, pctl=THRESHOLD_PCTL, lag_days=PUB_LAG_DAYS):
+def regime_signal(bi, dates, pctl=THRESHOLD_PCTL, lag_days=PUB_LAG_DAYS, window_years=WINDOW_YEARS):
     """For each rebalancing date: 'defensive' or 'base'.
 
     Uses only quarters whose data was published before the decision date:
@@ -125,7 +129,8 @@ def regime_signal(bi, dates, pctl=THRESHOLD_PCTL, lag_days=PUB_LAG_DAYS):
     for d in dates:
         known = available.loc[:d]                    # only what was published by date d
         latest = known.iloc[-1]
-        threshold = known.quantile(pctl)             # expanding: history up to d only
+        window = known.loc[d - pd.DateOffset(years=window_years):]   # last N years only
+        threshold = window.quantile(pctl)
         rows.append({"date": d,
                      "data_published": known.index[-1].date(),
                      "buffett_indicator": latest,
@@ -195,10 +200,10 @@ def fixed_targets(weights_dict, dates):
 
 
 def run_all(returns, bi, pctl=THRESHOLD_PCTL, lag_days=PUB_LAG_DAYS, tc=TC,
-            w_base=WEIGHTS_BASE, w_def=WEIGHTS_DEFENSIVE):
+            w_base=WEIGHTS_BASE, w_def=WEIGHTS_DEFENSIVE, window_years=WINDOW_YEARS):
     """Strategy + both benchmarks. Returns (daily returns DataFrame, signal table)."""
     dates = rebalance_dates(returns.index)
-    signal = regime_signal(bi, dates, pctl, lag_days)
+    signal = regime_signal(bi, dates, pctl, lag_days, window_years)
     strat, _ = backtest(returns, target_weights(signal, w_base, w_def), tc)
     bench, _ = backtest(returns, fixed_targets(WEIGHTS_BENCH, dates), tc)
     spy, _ = backtest(returns, fixed_targets(WEIGHTS_SPY, dates[:1]), tc)   # buy and hold

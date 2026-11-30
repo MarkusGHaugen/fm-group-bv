@@ -1,7 +1,7 @@
 # Growth + Value Multi-Asset Portfolio — 2270 Financial Modeling (Group BV)
 
 Backtest and interactive app for our investment strategy: 70% equities / 20% bonds / 10% gold in ETFs
-(VTI, QQQ, IWD, EEM, AGG, GLD), rebalanced every January, with a valuation signal (Buffett Indicator)
+(VTI, IWF, IWD, EEM, AGG, GLD), rebalanced every January, with a valuation signal (Buffett Indicator in the top quartile of its last 20 years)
 that switches between base and defensive weights. Benchmark: 70/30 SPY/AGG.
 
 ## Files

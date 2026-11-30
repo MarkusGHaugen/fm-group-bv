@@ -25,8 +25,10 @@ prices, returns_full, rf_full, bi = load()
 st.sidebar.header("Assumptions")
 use_signal = st.sidebar.toggle("Use valuation signal", value=True,
                                help="Off = always hold the base weights.")
-pctl = st.sidebar.slider("Defensive when Buffett Indicator is above this percentile of its history",
+pctl = st.sidebar.slider("Defensive when Buffett Indicator is above this percentile of its recent history",
                          0.10, 0.95, float(s.THRESHOLD_PCTL), 0.05, disabled=not use_signal)
+window = st.sidebar.select_slider("Look-back window for the threshold (years)", options=[10, 15, 20, 25, 30],
+                                  value=s.WINDOW_YEARS, disabled=not use_signal)
 tc_bps = st.sidebar.slider("Transaction cost (bps of traded value)", 0, 50, int(s.TC * 10_000), 1)
 years = sorted(returns_full.index.year.unique())
 y0, y1 = st.sidebar.select_slider("Sample period", options=years, value=(years[0], years[-1]))
@@ -36,7 +38,7 @@ returns = returns_full.loc[str(y0):str(y1)].copy()
 returns.iloc[0] = 0.0                          # first day = initial purchase
 rf = rf_full.loc[returns.index]
 w_def = s.WEIGHTS_DEFENSIVE if use_signal else s.WEIGHTS_BASE
-rets, signal = s.run_all(returns, bi, pctl=pctl, tc=tc_bps / 10_000, w_def=w_def)
+rets, signal = s.run_all(returns, bi, pctl=pctl, tc=tc_bps / 10_000, w_def=w_def, window_years=window)
 if not use_signal:
     signal["regime"] = "base"
 perf = s.performance_table(rets, rf)
@@ -96,6 +98,6 @@ with st.expander("Portfolio weights and method"):
         "- Data: Yahoo Finance daily adjusted prices (total return); FRED for T-bill (DTB3), "
         "corporate equities (NCBEILQ027S) and GDP.\n"
         f"- Signal uses only data published before each January decision "
-        f"(publication lag {s.PUB_LAG_DAYS} days; threshold from history up to that date).\n"
+        f"(publication lag {s.PUB_LAG_DAYS} days; threshold from the previous {window} years of data).\n"
         "- Costs are charged on the initial purchase and every rebalance, for the strategy and the 70/30 benchmark.\n"
         "- Past performance does not guarantee future results.")
