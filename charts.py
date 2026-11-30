@@ -106,6 +106,10 @@ Plotly.newPlot(div, traces, layout, {scrollZoom: true, displaylogo: false, respo
   div.on("plotly_unhover", hide);
   div.on("plotly_relayout", hide);
   document.getElementById("wrap").addEventListener("mouseleave", hide);
+  // leaving the chart's frame (the chart lives in its own iframe): hide as well
+  document.addEventListener("mouseout", e => { if (!e.relatedTarget) hide(); });
+  document.documentElement.addEventListener("mouseleave", hide);
+  window.addEventListener("blur", hide);
 });
 </script>
 """
