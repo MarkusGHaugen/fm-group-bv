@@ -37,7 +37,12 @@ h1, h2, h3 { font-family: 'Source Serif 4', Georgia, serif !important; font-weig
   .block-container { padding-left: 0.9rem !important; padding-right: 0.9rem !important; padding-top: 2.5rem !important; }
   .only-desktop { display: none; }
   .only-mobile { display: inline; }
+  .st-key-go-deeper h3, .st-key-go-deeper [data-testid="stHeading"] { text-align: center; justify-content: center; }
+  .st-key-go-deeper [data-testid="stPageLink"] { display: flex; justify-content: center; }
+  .st-key-go-deeper [data-testid="stPageLink"] a { margin: 0 auto; }
 }
+/* tables: no rubber-band stretching when there is nothing more to scroll */
+[data-testid="stDataFrame"], [data-testid="stDataFrame"] * { overscroll-behavior: none !important; }
 </style>""", unsafe_allow_html=True)
 
 ETF_INFO = {
@@ -131,12 +136,17 @@ def chart_help():
     st.markdown(
         '<p class="muted"><span class="only-desktop">Scroll to zoom, double-click to reset. '
         'Shift + drag: right/left zooms in/out on time, up/down on height.</span>'
-        '<span class="only-mobile">Tap a chart to see the values on that date. Open the menu (top left) to change '
-        'the assumptions or the page.</span></p>', unsafe_allow_html=True)
+        '<span class="only-mobile">Tap a chart to see the values. Swipe sideways to move in time, pinch to zoom, '
+        'double-tap to reset. Open the menu (top left) to change the assumptions or the page.</span></p>', unsafe_allow_html=True)
 
 
 PCT_ROWS = {"Annualised mean return", "CAGR", "Annualised volatility", "Alpha vs 70/30 (annualised)",
             "Alpha vs SPY (annualised)", "Tracking error vs 70/30", "Max drawdown", "Turnover (per year)"}
+
+
+def rows_height(table):
+    """Height that shows every row, so the table never scrolls inside the page."""
+    return 38 + 35 * len(table)
 
 
 def formatted(table):
@@ -158,12 +168,13 @@ def crisis_display(table):
 def go_deeper(current):
     """Links to every other page, at the bottom of each page."""
     st.divider()
-    st.subheader("Go deeper")
+    box = st.container(key="go-deeper")
+    box.subheader("Go deeper")
     links = [(k, label) for k, label in [("overview", "Overview"), ("results", "All results"),
                                          ("risk", "Risk and crises"), ("signal", "The signal"),
                                          ("portfolio", "The portfolio"), ("method", "Method and checks")]
              if k != current]
-    for col, (k, label) in zip(st.columns(len(links)), links):
+    for col, (k, label) in zip(box.columns(len(links)), links):
         with col:
             st.page_link(P[k], label=label, icon=":material/arrow_forward:")
 
@@ -245,7 +256,7 @@ def page_results():
     growth_chart(height=440)
     chart_help()
     st.subheader("Performance measures")
-    st.dataframe(formatted(perf), width="stretch", height=600)
+    st.dataframe(formatted(perf), width="stretch", height=rows_height(perf))
     with st.expander("What the measures mean"):
         st.markdown(
             "- **Annualised mean return** = average daily return × 252. **CAGR** = the rate the money actually grew at.\n"
@@ -262,7 +273,8 @@ def page_results():
     st.subheader("Year by year")
     annual = rets.groupby(rets.index.year).apply(lambda r: (1 + r).prod() - 1)
     annual.insert(0, "Regime", signal["regime"].values)
-    st.dataframe(annual.style.format({c: "{:.1%}" for c in rets.columns}), width="stretch")
+    st.dataframe(annual.style.format({c: "{:.1%}" for c in rets.columns}), width="stretch",
+                 height=rows_height(annual))
     go_deeper("results")
 
 
@@ -279,7 +291,7 @@ def page_risk():
     if crisis.empty:
         st.caption("No stress period falls inside the selected sample.")
     else:
-        st.dataframe(crisis_display(crisis), width="stretch")
+        st.dataframe(crisis_display(crisis), width="stretch", height=rows_height(crisis))
         st.caption("Return and largest fall inside each period. Financial crisis and COVID-19 dates follow the "
                    "S&P 500 peak and trough.")
     go_deeper("risk")
@@ -307,7 +319,7 @@ def page_signal():
     st.dataframe(table.rename(columns={"data_published": "Data known since", "buffett_indicator": "Indicator",
                                        "threshold": "Threshold", "regime": "Regime", "turnover": "Traded"})
                  .style.format({"Indicator": "{:.0f}%", "Threshold": "{:.0f}%", "Traded": "{:.0%}"}),
-                 width="stretch")
+                 width="stretch", height=rows_height(table))
     st.caption("Traded = share of the portfolio bought or sold that January (the first year is the initial purchase).")
     go_deeper("signal")
 

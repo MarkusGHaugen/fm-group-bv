@@ -7,6 +7,8 @@ Plotly.js in an HTML component, so the hover behaviour can be customised:
   - while hovering: a dotted vertical line at the date, one dot per line in the line's colour,
     and a value box fixed at the bottom right of the plot area
   - everything disappears when the mouse leaves the chart
+Touch screens: tap for values, swipe sideways to move in time, pinch to zoom on time, double-tap to
+reset; up/down swipes scroll the page, and the y-axis always fits the lines shown.
 """
 import json
 
@@ -92,7 +94,11 @@ if (narrow) {
   layout.height = h;
   div.style.height = h + "px";
 }
-if (touch) layout.dragmode = false;
+if (touch) {
+  layout.dragmode = false;
+  layout.xaxis.fixedrange = true;      // all movement is handled by the touch code below
+  layout.yaxis.fixedrange = true;
+}
 const config = {scrollZoom: !touch, displaylogo: false, responsive: true,
                 modeBarButtonsToRemove: ["select2d", "lasso2d"]};
 if (touch || narrow) config.displayModeBar = false;
@@ -178,6 +184,106 @@ Plotly.newPlot(div, traces, layout, config).then(() => {
     drag = null;
     wrap.style.cursor = "";
   });
+
+  // ---- Touch screens ------------------------------------------------------------------
+  // One finger sideways moves the chart in time; one finger up/down scrolls the page as usual.
+  // Two fingers pinch to zoom in/out on time. Double-tap resets. The y-axis is never moved by
+  // hand: it always fits the lines that are switched on, for the dates in view.
+  if (!touch) return;
+  const css = document.createElement("style");
+  css.textContent = "#wrap, #wrap * { touch-action: pan-y !important; }";
+  document.head.appendChild(css);
+  document.addEventListener("gesturestart", e => e.preventDefault());
+
+  const xs = D.x.map(v => Date.parse(v + "T00:00:00Z"));
+  const full = [xs[0], xs[xs.length - 1]];
+  const minSpan = 30 * 864e5;                          // never closer than about one month
+  function fitY(x0, x1) {
+    let lo = Infinity, hi = -Infinity;
+    div.data.forEach((tr, i) => {
+      if (i >= n || tr.visible === "legendonly" || tr.visible === false) return;
+      const y = D.series[i].y;
+      for (let k = 0; k < xs.length; k++) {
+        if (xs[k] < x0 || xs[k] > x1 || y[k] === null) continue;
+        if (y[k] < lo) lo = y[k];
+        if (y[k] > hi) hi = y[k];
+      }
+    });
+    if (!isFinite(lo)) return null;
+    const pad = (hi - lo || Math.abs(hi) || 1) * 0.06;
+    return [lo - pad, hi + pad];
+  }
+  let pending = null, frameT = null;
+  function setX(x0, x1) {
+    let span = Math.min(Math.max(x1 - x0, minSpan), full[1] - full[0]);
+    if (x0 < full[0]) x0 = full[0];
+    if (x0 + span > full[1]) x0 = full[1] - span;    // stop at the ends: nothing more to show
+    x1 = x0 + span;
+    pending = {"xaxis.range": [x0, x1].map(v => new Date(v).toISOString().slice(0, 19).replace("T", " "))};
+    const yr = fitY(x0, x1);
+    if (yr) pending["yaxis.range"] = yr;
+    if (frameT) return;
+    frameT = requestAnimationFrame(() => { frameT = null; Plotly.relayout(div, pending); hide(); });
+  }
+  const curX = () => div._fullLayout.xaxis.range.map(v => div._fullLayout.xaxis.r2l(v));
+  let g = null, lastTap = 0;
+  wrap.addEventListener("touchstart", e => {
+    const xa = div._fullLayout.xaxis, rect = div.getBoundingClientRect();
+    if (e.touches.length === 1) {
+      const t0 = e.touches[0];
+      g = {mode: "wait", x0: t0.clientX, y0: t0.clientY, xr: curX(), moved: false};
+    } else if (e.touches.length === 2) {
+      const [a, b] = e.touches;
+      const cx = (a.clientX + b.clientX) / 2 - rect.left - xa._offset;
+      g = {mode: "pinch", d0: Math.abs(a.clientX - b.clientX) || 1, xr: curX(), anchor: xa.p2l(cx),
+           cx0: (a.clientX + b.clientX) / 2, moved: true};
+      hide();
+    }
+  }, {passive: true, capture: true});
+  wrap.addEventListener("touchmove", e => {
+    if (!g) return;
+    const xa = div._fullLayout.xaxis;
+    const perPx = (g.xr[1] - g.xr[0]) / xa._length;
+    if (g.mode === "pinch" && e.touches.length === 2) {
+      e.preventDefault(); e.stopPropagation();
+      const [a, b] = e.touches;
+      const f = g.d0 / (Math.abs(a.clientX - b.clientX) || 1);   // fingers apart -> zoom in
+      const shift = -((a.clientX + b.clientX) / 2 - g.cx0) * perPx;
+      setX(g.anchor + (g.xr[0] - g.anchor) * f + shift, g.anchor + (g.xr[1] - g.anchor) * f + shift);
+      return;
+    }
+    if (e.touches.length !== 1) return;
+    const t0 = e.touches[0], dx = t0.clientX - g.x0, dy = t0.clientY - g.y0;
+    if (g.mode === "wait") {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      g.mode = Math.abs(dx) > Math.abs(dy) ? "pan" : "scroll";
+      g.moved = true;
+    }
+    if (g.mode === "pan") {
+      e.preventDefault(); e.stopPropagation();
+      hide();
+      setX(g.xr[0] - dx * perPx, g.xr[1] - dx * perPx);
+    }
+  }, {passive: false, capture: true});
+  wrap.addEventListener("touchend", e => {
+    if (!g) return;
+    if (e.touches.length === 1 && g.mode === "pinch") {          // one finger lifted: continue as a pan
+      const t0 = e.touches[0];
+      g = {mode: "pan", x0: t0.clientX, y0: t0.clientY, xr: curX(), moved: true};
+      return;
+    }
+    if (e.touches.length) return;
+    if (!g.moved) {
+      const now = Date.now();
+      if (now - lastTap < 300) {                                   // double-tap: show everything again
+        Plotly.relayout(div, {"xaxis.autorange": true, "yaxis.autorange": true});
+        hide(); lastTap = 0;
+      } else lastTap = now;
+    }
+    g = null;
+  }, {capture: true});
+  // switching a line on/off in the legend: refit the y-axis to what is shown
+  div.on("plotly_restyle", () => { const r = curX(); setX(r[0], r[1]); });
 });
 </script>
 """
