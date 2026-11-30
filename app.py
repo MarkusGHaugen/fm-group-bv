@@ -5,6 +5,8 @@ Run locally:   pip install -r requirements.txt && streamlit run app.py
 All calculations come from strategy.py, the same module the notebook uses.
 With the default settings the app reproduces the notebook's numbers.
 """
+import hashlib
+
 import pandas as pd
 import streamlit as st
 
@@ -15,12 +17,14 @@ st.set_page_config(page_title="Growth + Value Portfolio", layout="wide")
 
 
 @st.cache_data(ttl=24 * 3600, show_spinner="Downloading data from Yahoo Finance and FRED...")
-def load(tickers, start, end):
-    # arguments are the cache key: changing tickers or dates in strategy.py downloads fresh data
+def load(tickers, start, end, code_version):
+    # arguments are the cache key: any change to strategy.py (or its tickers/dates) downloads fresh data
     return s.load_all(start, end)
 
 
-prices, returns_full, rf_full, bi = load(tuple(sorted(set(s.TICKERS) | set(s.BENCH_TICKERS))), s.START, s.END)
+code_version = hashlib.md5(open(s.__file__, "rb").read()).hexdigest()
+prices, returns_full, rf_full, bi = load(tuple(sorted(set(s.TICKERS) | set(s.BENCH_TICKERS))), s.START, s.END,
+                                         code_version)
 
 # --- Sidebar: assumptions the investor can change ---------------------------
 st.sidebar.header("Assumptions")
