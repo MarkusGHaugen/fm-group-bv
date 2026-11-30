@@ -109,10 +109,7 @@ rets = rets[SHOWN]
 perf = s.performance_table(rets, rf, details=details)
 crisis = s.crisis_table(rets)
 shade = [(d, d + pd.DateOffset(years=1)) for d, reg in signal["regime"].items() if reg == "defensive"]
-try:
-    THEME = st.context.theme.type or "light"
-except Exception:
-    THEME = "light"
+THEME = "light"   # the app always uses the light theme from .streamlit/config.toml
 
 
 # =============================================================================
