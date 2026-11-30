@@ -15,6 +15,19 @@ from charts import line_chart
 
 st.set_page_config(page_title="Growth + Value Portfolio", layout="wide")
 
+# Phone-friendly tweaks (screens under 640 px only; the desktop layout is unchanged)
+st.markdown("""<style>
+.only-mobile { display: none; }
+@media (max-width: 640px) {
+  h1 { font-size: 1.75rem !important; line-height: 1.2 !important; }
+  h3 { font-size: 1.2rem !important; }
+  [data-testid="stMetricValue"] { font-size: 1.6rem !important; }
+  .block-container { padding-left: 0.9rem !important; padding-right: 0.9rem !important; padding-top: 2.5rem !important; }
+  .only-desktop { display: none; }
+  .only-mobile { display: inline; }
+}
+</style>""", unsafe_allow_html=True)
+
 
 @st.cache_data(ttl=24 * 3600, show_spinner="Downloading data from Yahoo Finance and FRED...")
 def load(tickers, start, end, code_version):
@@ -78,8 +91,12 @@ hist.columns = ["Buffett Indicator", "Threshold"]
 line_chart(hist, f"Valuation signal: Buffett Indicator vs {pctl * 100:.0f}th percentile of last {window} years "
            "(as published; shaded: defensive years)", height=420, ytitle="Corporate equities / GDP (%)",
            decimals=1, suffix="%", dashed=["Threshold"], steps=["Threshold"], shade=shade, theme=theme)
-st.caption("Scroll to zoom, drag to move the chart, double-click to reset (box zoom is in the chart toolbar). "
-           "Shift + drag: right/left zooms in/out on time, up/down zooms in/out on height.")
+st.markdown(
+    '<p style="font-size: 0.875rem; opacity: 0.7">'
+    '<span class="only-desktop">Scroll to zoom, drag to move the chart, double-click to reset (box zoom is in the chart '
+    'toolbar). Shift + drag: right/left zooms in/out on time, up/down zooms in/out on height.</span>'
+    '<span class="only-mobile">Tap a chart to see the values on that date. Open the sidebar (top left) to change '
+    'the assumptions.</span></p>', unsafe_allow_html=True)
 
 left, right = st.columns([3, 2])
 with left:

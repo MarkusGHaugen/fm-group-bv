@@ -28,6 +28,7 @@ THEMES = {
 
 TEMPLATE = r"""
 <div id="wrap" style="position:relative;width:100%;height:__H__px;">
+  <div id="ttl" style="display:none;font:600 15px 'Source Sans Pro',sans-serif;color:__FONT__;padding:2px 4px 0;line-height:1.3;"></div>
   <div id="chart" style="width:100%;height:__H__px;"></div>
   <div id="vline" style="position:absolute;display:none;pointer-events:none;border-left:1.5px dotted __SPIKE__;"></div>
   <div id="dots"></div>
@@ -67,6 +68,30 @@ const dots = D.series.map(s => {
   dotsWrap.appendChild(d);
   return d;
 });
+// Phones and tablets: title above the chart (wraps), tighter margins, smaller text, no toolbar.
+// Touch screens: dragging scrolls the page instead of moving the chart; tap a point to see the values.
+const narrow = window.innerWidth < 640;
+const touch = !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+const ttl = document.getElementById("ttl");
+if (narrow) {
+  ttl.textContent = D.title;
+  ttl.style.display = "block";
+  layout.title = {text: ""};
+  layout.margin = {l: 44, r: 8, t: 40, b: 34};
+  layout.font.size = 11;
+  layout.legend.font = {size: 11};
+  layout.yaxis.title = {text: ""};
+  box.style.font = "11px 'Source Sans Pro',sans-serif";
+  box.style.padding = "6px 8px";
+  const h = D.height - ttl.offsetHeight;
+  layout.height = h;
+  div.style.height = h + "px";
+}
+if (touch) layout.dragmode = false;
+const config = {scrollZoom: !touch, displaylogo: false, responsive: true,
+                modeBarButtonsToRemove: ["select2d", "lasso2d"]};
+if (touch || narrow) config.displayModeBar = false;
+
 const fmt = v => D.pct ? (v * 100).toFixed(2) + "%" : v.toFixed(D.decimals) + D.suffix;
 const fmtDate = x => new Date(String(x).slice(0, 10) + "T00:00:00Z")
   .toLocaleDateString("en-US", {month: "short", day: "numeric", year: "numeric", timeZone: "UTC"});
@@ -77,15 +102,14 @@ function hide() {
   dots.forEach(d => d.style.display = "none");
 }
 
-Plotly.newPlot(div, traces, layout, {scrollZoom: true, displaylogo: false, responsive: true,
-                                     modeBarButtonsToRemove: ["select2d", "lasso2d"]}).then(() => {
+Plotly.newPlot(div, traces, layout, config).then(() => {
   div.on("plotly_hover", ev => {
     const pts = ev.points.filter(p => p.curveNumber < n);
     if (!pts.length) return;
     const xa = pts[0].xaxis, ya = pts[0].yaxis;
     const px = xa._offset + xa.d2p(pts[0].x);
     vline.style.left = px + "px";
-    vline.style.top = ya._offset + "px";
+    vline.style.top = (div.offsetTop + ya._offset) + "px";
     vline.style.height = ya._length + "px";
     vline.style.display = "block";
     let html = "<b>" + fmtDate(pts[0].x) + "</b>";
@@ -93,7 +117,7 @@ Plotly.newPlot(div, traces, layout, {scrollZoom: true, displaylogo: false, respo
       const p = pts.find(q => q.curveNumber === i);
       if (!p) { dots[i].style.display = "none"; continue; }
       dots[i].style.left = (xa._offset + xa.d2p(p.x)) + "px";
-      dots[i].style.top = (ya._offset + ya.d2p(p.y)) + "px";
+      dots[i].style.top = (div.offsetTop + ya._offset + ya.d2p(p.y)) + "px";
       const inside = p.y >= Math.min(...ya.range) && p.y <= Math.max(...ya.range);
       dots[i].style.display = inside ? "block" : "none";
       html += "<br><span style='color:" + D.series[i].color + "'>&#9473;&#9473;</span> " +
@@ -112,6 +136,7 @@ Plotly.newPlot(div, traces, layout, {scrollZoom: true, displaylogo: false, respo
   document.addEventListener("mouseout", e => { if (!e.relatedTarget) hide(); });
   document.documentElement.addEventListener("mouseleave", hide);
   window.addEventListener("blur", hide);
+  document.addEventListener("touchstart", e => { if (!div.contains(e.target)) hide(); }, {passive: true});
 
   // Shift + drag: stretch the axes around the point where the drag started.
   // Right = zoom in on time, left = zoom out; up = zoom in on height, down = zoom out.
