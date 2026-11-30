@@ -13,7 +13,8 @@ import json
 import numpy as np
 import streamlit.components.v1 as components
 
-COLORS = {"Strategy": "#83c9ff", "70/30 SPY/AGG": "#0068c9", "SPY": "#ff8c8c"}
+COLORS = {"Strategy": "#83c9ff", "70/30 SPY/AGG": "#0068c9", "SPY": "#ff8c8c",
+          "Buffett Indicator": "#83c9ff", "Threshold": "#ff8c8c"}
 FALLBACK = ["#83c9ff", "#0068c9", "#ff8c8c", "#7defa1", "#ffd16a"]
 
 THEMES = {
@@ -39,7 +40,7 @@ TEMPLATE = r"""
 const D = __DATA__;
 const n = D.series.length;
 const traces = D.series.map(s => ({x: D.x, y: s.y, name: s.name, mode: "lines", type: "scatter",
-                                   line: {color: s.color, width: 1.6}, hoverinfo: "none"}));
+                                   line: {color: s.color, width: 1.6, dash: s.dash, shape: s.shape}, hoverinfo: "none"}));
 const shapes = D.shade.map(r => ({type: "rect", xref: "x", yref: "paper", x0: r[0], x1: r[1], y0: 0, y1: 1,
                                   fillcolor: D.shadeColor, line: {width: 0}, layer: "below"}));
 const layout = {
@@ -66,7 +67,7 @@ const dots = D.series.map(s => {
   dotsWrap.appendChild(d);
   return d;
 });
-const fmt = v => D.pct ? (v * 100).toFixed(2) + "%" : v.toFixed(4);
+const fmt = v => D.pct ? (v * 100).toFixed(2) + "%" : v.toFixed(D.decimals) + D.suffix;
 const fmtDate = x => new Date(String(x).slice(0, 10) + "T00:00:00Z")
   .toLocaleDateString("en-US", {month: "short", day: "numeric", year: "numeric", timeZone: "UTC"});
 
@@ -152,14 +153,18 @@ Plotly.newPlot(div, traces, layout, {scrollZoom: true, displaylogo: false, respo
 """
 
 
-def line_chart(df, title, height=450, pct=False, tickformat=None, ytitle=None, shade=None, theme="dark"):
+def line_chart(df, title, height=450, pct=False, tickformat=None, ytitle=None, shade=None, theme="dark",
+               decimals=4, suffix="", dashed=(), steps=()):
     """Render df (date index, one column per line) as an interactive chart.
-    shade: list of (start, end) dates to shade in the background."""
+    shade: list of (start, end) dates to shade in the background.
+    dashed / steps: column names drawn as dashed lines / step lines."""
     t = THEMES.get(theme, THEMES["dark"])
     data = {
         "title": title, "height": height, "pct": pct, "tickformat": tickformat or "", "ytitle": ytitle or "",
+        "decimals": decimals, "suffix": suffix,
         "x": [d.strftime("%Y-%m-%d") for d in df.index],
         "series": [{"name": c, "color": COLORS.get(c, FALLBACK[i % len(FALLBACK)]),
+                    "dash": "dash" if c in dashed else "solid", "shape": "hv" if c in steps else "linear",
                     "y": [None if np.isnan(v) else round(float(v), 6) for v in df[c].values]}
                    for i, c in enumerate(df.columns)],
         "shade": [[a.strftime("%Y-%m-%d"), b.strftime("%Y-%m-%d")] for a, b in (shade or [])],

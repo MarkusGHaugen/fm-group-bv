@@ -10,6 +10,7 @@ Sections
   3. Signal (base vs defensive regime, using only information available at the time)
   4. Backtest engine (annual rebalancing, drifting weights, transaction costs)
   5. Performance measures
+  6. Stress periods and signal history
 """
 
 import numpy as np
@@ -43,8 +44,10 @@ TRADING_DAYS = 252
 THRESHOLD_PCTL = 0.75
 WINDOW_YEARS = 20
 # The quarterly data is published with a delay. A quarter is treated as known only
-# PUB_LAG_DAYS after the quarter ends (Fed Z.1 release ~10 weeks; 120 days is conservative).
-PUB_LAG_DAYS = 120
+# PUB_LAG_DAYS after the quarter ends. The Fed's Z.1 release (NCBEILQ027S) comes ~10 weeks after
+# quarter end (Q3 data in early/mid December) and GDP even earlier. 90 days leaves a safety margin
+# for late releases while the January decision still uses the Q3 data investors actually had.
+PUB_LAG_DAYS = 90
 
 # FRED series codes
 FRED_RF = "DTB3"              # 3-month T-bill, secondary market, % p.a.
@@ -78,10 +81,17 @@ def get_fred(series_id, start="1940-01-01", end=END):
 
 
 def get_rf_daily(index, start=START, end=END):
-    """DTB3 (% p.a.) -> daily rate on the trading-day index, forward-filled over holidays."""
+    """DTB3 (% p.a.) -> daily rate on the trading-day index.
+
+    FRED lists bond-market holidays (e.g. Columbus Day, Veterans Day) as missing values while the
+    stock market is open. Those days take the previous T-bill rate: combine both date indexes,
+    forward-fill, then keep the trading days only.
+    """
     y = get_fred(FRED_RF, start=pd.Timestamp(start) - pd.Timedelta(days=30), end=end) / 100
     rf = (1 + y) ** (1 / TRADING_DAYS) - 1
-    return rf.reindex(index, method="ffill")
+    rf = rf.reindex(rf.index.union(index)).ffill().reindex(index)
+    assert not rf.isna().any(), "missing risk-free rate after forward-fill"
+    return rf
 
 
 def get_buffett_indicator():
@@ -200,8 +210,10 @@ def fixed_targets(weights_dict, dates):
 
 
 def run_all(returns, bi, pctl=THRESHOLD_PCTL, lag_days=PUB_LAG_DAYS, tc=TC,
-            w_base=WEIGHTS_BASE, w_def=WEIGHTS_DEFENSIVE, window_years=WINDOW_YEARS):
-    """Strategy + both benchmarks. Returns (daily returns DataFrame, signal table)."""
+            w_base=WEIGHTS_BASE, w_def=WEIGHTS_DEFENSIVE, window_years=WINDOW_YEARS,
+            return_details=False):
+    """Strategy + both benchmarks. Returns (daily returns DataFrame, signal table).
+    With return_details=True also returns {portfolio: backtest DataFrame with ret, turnover, cost}."""
     dates = rebalance_dates(returns.index)
     signal = regime_signal(bi, dates, pctl, lag_days, window_years)
     strat, _ = backtest(returns, target_weights(signal, w_base, w_def), tc)
@@ -210,6 +222,8 @@ def run_all(returns, bi, pctl=THRESHOLD_PCTL, lag_days=PUB_LAG_DAYS, tc=TC,
     rets = pd.DataFrame({"Strategy": strat["ret"],
                          "70/30 SPY/AGG": bench["ret"],
                          "SPY": spy["ret"]})
+    if return_details:
+        return rets, signal, {"Strategy": strat, "70/30 SPY/AGG": bench, "SPY": spy}
     return rets, signal
 
 
@@ -226,7 +240,7 @@ def drawdown(rets):
     return wealth / wealth.cummax() - 1
 
 
-def performance(port, bench, rf, periods=TRADING_DAYS):
+def performance(port, bench, rf, periods=TRADING_DAYS, detail=None):
     """Performance measures of `port` vs `bench` (daily simple returns).
 
     Assumptions (state these in the prospectus):
@@ -234,6 +248,9 @@ def performance(port, bench, rf, periods=TRADING_DAYS):
       - Sharpe = annualised mean excess return / annualised std of excess return
       - alpha, beta from OLS: (r_p - r_f) = alpha + beta (r_b - r_f) + e; alpha x 252, beta NOT annualised
       - information ratio = annualised mean active return / annualised tracking error
+      - Calmar ratio = CAGR / |max drawdown|
+      - turnover and cost drag (if `detail` from backtest() is given) exclude the initial purchase:
+        turnover = sum of |weight changes| per year; cost drag = costs per year in basis points
     """
     import statsmodels.api as sm
     df = pd.concat([port, bench, rf], axis=1, keys=["p", "b", "rf"]).dropna()
@@ -246,9 +263,17 @@ def performance(port, bench, rf, periods=TRADING_DAYS):
     years = len(df) / periods
 
     same = active.std() < 1e-12                       # portfolio vs itself
+    cagr = wealth.iloc[-1] ** (1 / years) - 1
+    max_dd = (wealth / wealth.cummax() - 1).min()
+    if detail is not None:
+        ongoing = detail.iloc[1:]                      # skip day 0 = initial purchase
+        turnover_pa = ongoing["turnover"].sum() / years
+        cost_bps_pa = ongoing["cost"].sum() / years * 10_000
+    else:
+        turnover_pa = cost_bps_pa = np.nan
     return pd.Series({
         "Annualised mean return": df["p"].mean() * periods,
-        "CAGR": wealth.iloc[-1] ** (1 / years) - 1,
+        "CAGR": cagr,
         "Annualised volatility": df["p"].std() * np.sqrt(periods),
         "Sharpe ratio": ex_p.mean() / ex_p.std() * np.sqrt(periods),
         "Alpha (annualised)": alpha_d * periods,
@@ -256,10 +281,54 @@ def performance(port, bench, rf, periods=TRADING_DAYS):
         "Beta": beta,
         "Tracking error (ann.)": active.std() * np.sqrt(periods),
         "Information ratio": np.nan if same else active.mean() / active.std() * np.sqrt(periods),
-        "Max drawdown": (wealth / wealth.cummax() - 1).min(),
+        "Max drawdown": max_dd,
+        "Calmar ratio": cagr / abs(max_dd) if max_dd < 0 else np.nan,
+        "Turnover (per year)": turnover_pa,
+        "Cost drag (bps per year)": cost_bps_pa,
     })
 
 
-def performance_table(rets, rf, bench_col="70/30 SPY/AGG"):
-    """One column per portfolio, all measured against the primary benchmark."""
-    return pd.DataFrame({c: performance(rets[c], rets[bench_col], rf) for c in rets.columns})
+def performance_table(rets, rf, bench_col="70/30 SPY/AGG", details=None):
+    """One column per portfolio, all measured against the primary benchmark.
+    Pass `details` from run_all(..., return_details=True) to add turnover and cost drag."""
+    return pd.DataFrame({c: performance(rets[c], rets[bench_col], rf,
+                                        detail=details.get(c) if details else None)
+                         for c in rets.columns})
+
+
+# =============================================================================
+# 6. STRESS PERIODS AND SIGNAL HISTORY
+# =============================================================================
+CRISES = {
+    "Global financial crisis (9 Oct 2007 - 9 Mar 2009)": ("2007-10-09", "2009-03-09"),
+    "Calendar year 2008": ("2008-01-01", "2008-12-31"),
+    "COVID-19 crash (19 Feb - 23 Mar 2020)": ("2020-02-19", "2020-03-23"),
+    "Calendar year 2020": ("2020-01-01", "2020-12-31"),
+    "Inflation / rate shock (2022)": ("2022-01-01", "2022-12-31"),
+}
+
+
+def crisis_table(rets, periods=CRISES):
+    """Total return and maximum drawdown inside each stress period (dates = S&P 500 peak/trough).
+    The period return runs from the close before the start date to the end date."""
+    rows = {}
+    for name, (a, b) in periods.items():
+        r = rets.loc[a:b]
+        if r.empty:
+            continue
+        wealth = (1 + r).cumprod()
+        for col in rets.columns:
+            rows[(name, "Return")] = rows.get((name, "Return"), {})
+            rows[(name, "Return")][col] = wealth[col].iloc[-1] - 1
+            rows[(name, "Max drawdown")] = rows.get((name, "Max drawdown"), {})
+            peak = np.maximum.accumulate(np.r_[1.0, wealth[col].values])[1:]
+            rows[(name, "Max drawdown")][col] = (wealth[col].values / peak - 1).min()
+    return pd.DataFrame(rows).T
+
+
+def indicator_history(bi, pctl=THRESHOLD_PCTL, lag_days=PUB_LAG_DAYS, window_years=WINDOW_YEARS):
+    """Buffett Indicator and its rolling threshold as an investor saw them on each publication date."""
+    q_end = bi.index + pd.DateOffset(months=3) - pd.Timedelta(days=1)
+    available = pd.Series(bi.values, index=q_end + pd.Timedelta(days=lag_days)).sort_index()
+    thr = [available.loc[d - pd.DateOffset(years=window_years):d].quantile(pctl) for d in available.index]
+    return pd.DataFrame({"Buffett Indicator": available.values, "Threshold": thr}, index=available.index)

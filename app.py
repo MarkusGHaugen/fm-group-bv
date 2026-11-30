@@ -39,10 +39,11 @@ returns = returns_full.loc[str(y0):str(y1)].copy()
 returns.iloc[0] = 0.0                          # first day = initial purchase
 rf = rf_full.loc[returns.index]
 w_def = s.WEIGHTS_DEFENSIVE if use_signal else s.WEIGHTS_BASE
-rets, signal = s.run_all(returns, bi, pctl=pctl, tc=tc_bps / 10_000, w_def=w_def, window_years=window)
+rets, signal, details = s.run_all(returns, bi, pctl=pctl, tc=tc_bps / 10_000, w_def=w_def, window_years=window,
+                                  return_details=True)
 if not use_signal:
     signal["regime"] = "base"
-perf = s.performance_table(rets, rf)
+perf = s.performance_table(rets, rf, details=details)
 
 # --- Layout -------------------------------------------------------------------
 st.title("Growth + Value Multi-Asset Portfolio")
@@ -68,6 +69,11 @@ line_chart(s.cumulative(rets), "Growth of 1 USD (shaded: defensive years)", heig
            ytitle="Value", shade=shade, theme=theme)
 line_chart(s.drawdown(rets), "Drawdown from previous peak", height=420, pct=True, tickformat=".0%",
            theme=theme)
+hist = s.indicator_history(bi, pctl=pctl, window_years=window).loc[str(y0 - 10):str(y1 + 1)]
+hist.columns = ["Buffett Indicator", "Threshold"]
+line_chart(hist, f"Valuation signal: Buffett Indicator vs {pctl * 100:.0f}th percentile of last {window} years "
+           "(as published; shaded: defensive years)", height=420, ytitle="Corporate equities / GDP (%)",
+           decimals=1, suffix="%", dashed=["Threshold"], steps=["Threshold"], shade=shade, theme=theme)
 st.caption("Scroll to zoom, drag to zoom into an area, double-click to reset. "
            "Shift + drag: right/left zooms in/out on time, up/down zooms in/out on height.")
 
@@ -75,19 +81,31 @@ left, right = st.columns([3, 2])
 with left:
     st.subheader("Performance measures")
     pct_rows = ["Annualised mean return", "CAGR", "Annualised volatility", "Alpha (annualised)",
-                "Tracking error (ann.)", "Max drawdown"]
+                "Tracking error (ann.)", "Max drawdown", "Turnover (per year)"]
     shown = perf.copy().astype(object)
     for r in shown.index:
-        shown.loc[r] = [("-" if pd.isna(v) else (f"{v:.2%}" if r in pct_rows else f"{v:.2f}"))
-                        for v in perf.loc[r]]
+        fmt = (lambda v: f"{v:.2%}") if r in pct_rows else (
+              (lambda v: f"{v:.1f}") if r == "Cost drag (bps per year)" else (lambda v: f"{v:.2f}"))
+        shown.loc[r] = ["-" if pd.isna(v) else fmt(v) for v in perf.loc[r]]
     st.dataframe(shown, width="stretch")
     st.caption("Alpha, beta and information ratio are measured against the 70/30 SPY/AGG benchmark. "
-               "Beta is not annualised. Risk-free rate: 3-month T-bill.")
+               "Beta is not annualised. Risk-free rate: 3-month T-bill. Calmar = CAGR / |max drawdown|. "
+               "Turnover and cost drag exclude the initial purchase.")
 with right:
     st.subheader("Regime each year")
     st.dataframe(signal[["buffett_indicator", "threshold", "regime"]].rename(
         index=lambda d: d.year).style.format({"buffett_indicator": "{:.0f}%", "threshold": "{:.0f}%"}),
         width="stretch", height=400)
+
+st.subheader("Stress periods")
+crisis = s.crisis_table(rets)
+if crisis.empty:
+    st.caption("No stress period falls inside the selected sample.")
+else:
+    crisis.index = [f"{period} – {metric}" for period, metric in crisis.index]
+    st.dataframe(crisis.style.format("{:.1%}"), width="stretch")
+    st.caption("Return and maximum drawdown inside each period. Financial crisis and COVID-19 dates follow "
+               "the S&P 500 peak and trough.")
 
 with st.expander("Portfolio weights and method"):
     st.dataframe(pd.DataFrame({"Base": s.WEIGHTS_BASE, "Defensive": s.WEIGHTS_DEFENSIVE}).style.format("{:.0%}"))
