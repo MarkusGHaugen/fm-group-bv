@@ -78,7 +78,7 @@ hist.columns = ["Buffett Indicator", "Threshold"]
 line_chart(hist, f"Valuation signal: Buffett Indicator vs {pctl * 100:.0f}th percentile of last {window} years "
            "(as published; shaded: defensive years)", height=420, ytitle="Corporate equities / GDP (%)",
            decimals=1, suffix="%", dashed=["Threshold"], steps=["Threshold"], shade=shade, theme=theme)
-st.caption("Scroll to zoom, drag to zoom into an area, double-click to reset. "
+st.caption("Scroll to zoom, drag to move the chart, double-click to reset (box zoom is in the chart toolbar). "
            "Shift + drag: right/left zooms in/out on time, up/down zooms in/out on height.")
 
 left, right = st.columns([3, 2])

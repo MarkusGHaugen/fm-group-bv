@@ -2,7 +2,7 @@
 charts.py - interactive line charts for the Streamlit app.
 
 Plotly.js in an HTML component, so the hover behaviour can be customised:
-  - mouse wheel zooms, drag zooms a box, double-click resets
+  - mouse wheel zooms, drag pans (box zoom available in the toolbar), double-click resets
   - Shift + drag stretches the axes: right/left zooms time in/out, up/down zooms height in/out
   - while hovering: a dotted vertical line at the date, one dot per line in the line's colour,
     and a value box fixed at the bottom right of the plot area
@@ -48,7 +48,7 @@ const layout = {
   height: D.height, margin: {l: 60, r: 20, t: 70, b: 40},
   paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)",
   font: {color: D.font, family: "'Source Sans Pro', sans-serif"},
-  hovermode: "x", dragmode: "zoom", showlegend: true,
+  hovermode: "x", dragmode: "pan", showlegend: true,
   legend: {orientation: "h", x: 0, y: 1.02, yanchor: "bottom"},
   xaxis: {gridcolor: D.grid, zeroline: false, showspikes: false},
   yaxis: {gridcolor: D.grid, zeroline: false, tickformat: D.tickformat, title: {text: D.ytitle},
