@@ -1,0 +1,130 @@
+"""
+charts.py - interactive line charts for the Streamlit app.
+
+Plotly.js in an HTML component, so the hover behaviour can be customised:
+  - mouse wheel zooms, drag zooms a box, double-click resets
+  - while hovering: a dotted vertical line at the date, one dot per line in the line's colour,
+    and a value box fixed at the bottom right of the plot area
+  - everything disappears when the mouse leaves the chart
+"""
+import json
+
+import numpy as np
+import streamlit.components.v1 as components
+
+COLORS = {"Strategy": "#83c9ff", "70/30 SPY/AGG": "#0068c9", "SPY": "#ff8c8c"}
+FALLBACK = ["#83c9ff", "#0068c9", "#ff8c8c", "#7defa1", "#ffd16a"]
+
+THEMES = {
+    "dark": dict(font="#fafafa", grid="rgba(250,250,250,0.10)", box_bg="rgba(20,22,28,0.92)",
+                 box_border="rgba(250,250,250,0.25)", spike="rgba(250,250,250,0.6)",
+                 shade="rgba(250,250,250,0.06)", dot_edge="#0e1117"),
+    "light": dict(font="#31333f", grid="rgba(49,51,63,0.10)", box_bg="rgba(255,255,255,0.95)",
+                  box_border="rgba(49,51,63,0.25)", spike="rgba(49,51,63,0.6)",
+                  shade="rgba(49,51,63,0.06)", dot_edge="#ffffff"),
+}
+
+TEMPLATE = r"""
+<div id="wrap" style="position:relative;width:100%;height:__H__px;">
+  <div id="chart" style="width:100%;height:__H__px;"></div>
+  <div id="vline" style="position:absolute;display:none;pointer-events:none;border-left:1.5px dotted __SPIKE__;"></div>
+  <div id="dots"></div>
+  <div id="box" style="position:absolute;display:none;pointer-events:none;padding:8px 12px;border-radius:6px;
+       font:13px 'Source Sans Pro',sans-serif;line-height:1.55;color:__FONT__;
+       background:__BOXBG__;border:1px solid __BOXBORDER__;white-space:nowrap;"></div>
+</div>
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+<script>
+const D = __DATA__;
+const n = D.series.length;
+const traces = D.series.map(s => ({x: D.x, y: s.y, name: s.name, mode: "lines", type: "scatter",
+                                   line: {color: s.color, width: 1.6}, hoverinfo: "none"}));
+const shapes = D.shade.map(r => ({type: "rect", xref: "x", yref: "paper", x0: r[0], x1: r[1], y0: 0, y1: 1,
+                                  fillcolor: D.shadeColor, line: {width: 0}, layer: "below"}));
+const layout = {
+  title: {text: D.title, x: 0, xanchor: "left", font: {size: 16}},
+  height: D.height, margin: {l: 60, r: 20, t: 70, b: 40},
+  paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)",
+  font: {color: D.font, family: "'Source Sans Pro', sans-serif"},
+  hovermode: "x", dragmode: "zoom", showlegend: true,
+  legend: {orientation: "h", x: 0, y: 1.02, yanchor: "bottom"},
+  xaxis: {gridcolor: D.grid, zeroline: false, showspikes: false},
+  yaxis: {gridcolor: D.grid, zeroline: false, tickformat: D.tickformat, title: {text: D.ytitle},
+          showspikes: false},
+  shapes: shapes,
+};
+const div = document.getElementById("chart");
+const vline = document.getElementById("vline");
+const box = document.getElementById("box");
+const dotsWrap = document.getElementById("dots");
+const dots = D.series.map(s => {
+  const d = document.createElement("div");
+  d.style.cssText = "position:absolute;display:none;pointer-events:none;width:10px;height:10px;" +
+                    "border-radius:50%;transform:translate(-50%,-50%);background:" + s.color +
+                    ";border:2px solid " + D.dotEdge + ";";
+  dotsWrap.appendChild(d);
+  return d;
+});
+const fmt = v => D.pct ? (v * 100).toFixed(2) + "%" : v.toFixed(4);
+const fmtDate = x => new Date(String(x).slice(0, 10) + "T00:00:00Z")
+  .toLocaleDateString("en-US", {month: "short", day: "numeric", year: "numeric", timeZone: "UTC"});
+
+function hide() {
+  vline.style.display = "none";
+  box.style.display = "none";
+  dots.forEach(d => d.style.display = "none");
+}
+
+Plotly.newPlot(div, traces, layout, {scrollZoom: true, displaylogo: false, responsive: true,
+                                     modeBarButtonsToRemove: ["select2d", "lasso2d"]}).then(() => {
+  div.on("plotly_hover", ev => {
+    const pts = ev.points.filter(p => p.curveNumber < n);
+    if (!pts.length) return;
+    const xa = pts[0].xaxis, ya = pts[0].yaxis;
+    const px = xa._offset + xa.d2p(pts[0].x);
+    vline.style.left = px + "px";
+    vline.style.top = ya._offset + "px";
+    vline.style.height = ya._length + "px";
+    vline.style.display = "block";
+    let html = "<b>" + fmtDate(pts[0].x) + "</b>";
+    for (let i = 0; i < n; i++) {
+      const p = pts.find(q => q.curveNumber === i);
+      if (!p) { dots[i].style.display = "none"; continue; }
+      dots[i].style.left = (xa._offset + xa.d2p(p.x)) + "px";
+      dots[i].style.top = (ya._offset + ya.d2p(p.y)) + "px";
+      const inside = p.y >= Math.min(...ya.range) && p.y <= Math.max(...ya.range);
+      dots[i].style.display = inside ? "block" : "none";
+      html += "<br><span style='color:" + D.series[i].color + "'>&#9473;&#9473;</span> " +
+              D.series[i].name + " : " + fmt(p.y);
+    }
+    box.innerHTML = html;
+    const fl = div._fullLayout;
+    box.style.right = (fl.width - (xa._offset + xa._length) + 10) + "px";
+    box.style.bottom = (fl.height - (ya._offset + ya._length) + 10) + "px";
+    box.style.display = "block";
+  });
+  div.on("plotly_unhover", hide);
+  div.on("plotly_relayout", hide);
+  document.getElementById("wrap").addEventListener("mouseleave", hide);
+});
+</script>
+"""
+
+
+def line_chart(df, title, height=450, pct=False, tickformat=None, ytitle=None, shade=None, theme="dark"):
+    """Render df (date index, one column per line) as an interactive chart.
+    shade: list of (start, end) dates to shade in the background."""
+    t = THEMES.get(theme, THEMES["dark"])
+    data = {
+        "title": title, "height": height, "pct": pct, "tickformat": tickformat or "", "ytitle": ytitle or "",
+        "x": [d.strftime("%Y-%m-%d") for d in df.index],
+        "series": [{"name": c, "color": COLORS.get(c, FALLBACK[i % len(FALLBACK)]),
+                    "y": [None if np.isnan(v) else round(float(v), 6) for v in df[c].values]}
+                   for i, c in enumerate(df.columns)],
+        "shade": [[a.strftime("%Y-%m-%d"), b.strftime("%Y-%m-%d")] for a, b in (shade or [])],
+        "font": t["font"], "grid": t["grid"], "shadeColor": t["shade"], "dotEdge": t["dot_edge"],
+    }
+    html = (TEMPLATE.replace("__DATA__", json.dumps(data)).replace("__H__", str(height))
+            .replace("__SPIKE__", t["spike"]).replace("__FONT__", t["font"])
+            .replace("__BOXBG__", t["box_bg"]).replace("__BOXBORDER__", t["box_border"]))
+    components.html(html, height=height + 10)

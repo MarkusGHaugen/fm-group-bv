@@ -6,10 +6,10 @@ All calculations come from strategy.py, the same module the notebook uses.
 With the default settings the app reproduces the notebook's numbers.
 """
 import pandas as pd
-import plotly.graph_objects as go
 import streamlit as st
 
 import strategy as s
+from charts import line_chart
 
 st.set_page_config(page_title="Growth + Value Portfolio", layout="wide")
 
@@ -58,22 +58,17 @@ c3.metric("Sharpe ratio", f'{perf.loc["Sharpe ratio", "Strategy"]:.2f}',
           f'{perf.loc["Sharpe ratio", "Strategy"] - perf.loc["Sharpe ratio", "70/30 SPY/AGG"]:+.2f} vs 70/30')
 c4.metric("Max drawdown", f'{perf.loc["Max drawdown", "Strategy"]:.1%}')
 
-wealth = s.cumulative(rets)
-fig = go.Figure()
-for col in wealth.columns:
-    fig.add_trace(go.Scatter(x=wealth.index, y=wealth[col], name=col, mode="lines"))
-for d, reg in signal["regime"].items():
-    if reg == "defensive":
-        fig.add_vrect(x0=d, x1=d + pd.DateOffset(years=1), fillcolor="grey", opacity=0.1, line_width=0)
-fig.update_layout(title="Growth of 1 USD (shaded: defensive years)", yaxis_title="Value",
-                  hovermode="x unified", height=450, legend=dict(orientation="h"))
-st.plotly_chart(fig, width="stretch")
-
-dd = s.drawdown(rets)
-fig_dd = go.Figure([go.Scatter(x=dd.index, y=dd[c], name=c, mode="lines") for c in dd.columns])
-fig_dd.update_layout(title="Drawdown from previous peak", yaxis_tickformat=".0%", height=300,
-                     legend=dict(orientation="h"))
-st.plotly_chart(fig_dd, width="stretch")
+# Interactive charts: scroll to zoom, hover for a dotted date line, dots and a value box (see charts.py)
+try:
+    theme = st.context.theme.type or "dark"
+except Exception:
+    theme = "dark"
+shade = [(d, d + pd.DateOffset(years=1)) for d, reg in signal["regime"].items() if reg == "defensive"]
+line_chart(s.cumulative(rets), "Growth of 1 USD (shaded: defensive years)", height=480,
+           ytitle="Value", shade=shade, theme=theme)
+line_chart(s.drawdown(rets), "Drawdown from previous peak", height=420, pct=True, tickformat=".0%",
+           theme=theme)
+st.caption("Scroll to zoom, drag to zoom into an area, double-click to reset.")
 
 left, right = st.columns([3, 2])
 with left:
