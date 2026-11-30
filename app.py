@@ -68,7 +68,8 @@ line_chart(s.cumulative(rets), "Growth of 1 USD (shaded: defensive years)", heig
            ytitle="Value", shade=shade, theme=theme)
 line_chart(s.drawdown(rets), "Drawdown from previous peak", height=420, pct=True, tickformat=".0%",
            theme=theme)
-st.caption("Scroll to zoom, drag to zoom into an area, double-click to reset.")
+st.caption("Scroll to zoom, drag to zoom into an area, double-click to reset. "
+           "Shift + drag: right/left zooms in/out on time, up/down zooms in/out on height.")
 
 left, right = st.columns([3, 2])
 with left:

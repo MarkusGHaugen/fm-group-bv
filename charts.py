@@ -3,6 +3,7 @@ charts.py - interactive line charts for the Streamlit app.
 
 Plotly.js in an HTML component, so the hover behaviour can be customised:
   - mouse wheel zooms, drag zooms a box, double-click resets
+  - Shift + drag stretches the axes: right/left zooms time in/out, up/down zooms height in/out
   - while hovering: a dotted vertical line at the date, one dot per line in the line's colour,
     and a value box fixed at the bottom right of the plot area
   - everything disappears when the mouse leaves the chart
@@ -110,6 +111,42 @@ Plotly.newPlot(div, traces, layout, {scrollZoom: true, displaylogo: false, respo
   document.addEventListener("mouseout", e => { if (!e.relatedTarget) hide(); });
   document.documentElement.addEventListener("mouseleave", hide);
   window.addEventListener("blur", hide);
+
+  // Shift + drag: stretch the axes around the point where the drag started.
+  // Right = zoom in on time, left = zoom out; up = zoom in on height, down = zoom out.
+  const wrap = document.getElementById("wrap");
+  let drag = null, frame = null;
+  wrap.addEventListener("mousedown", e => {
+    if (!e.shiftKey || e.button !== 0) return;
+    const fl = div._fullLayout, xa = fl.xaxis, ya = fl.yaxis;
+    const rect = div.getBoundingClientRect();
+    const px = e.clientX - rect.left - xa._offset, py = e.clientY - rect.top - ya._offset;
+    if (px < 0 || px > xa._length || py < 0 || py > ya._length) return;   // only inside the plot area
+    e.stopPropagation(); e.preventDefault();                               // keep Plotly's own drag-zoom out of it
+    const xr = xa.range.map(v => xa.r2l(v)), yr = ya.range.map(v => ya.r2l(v));
+    drag = {x0: e.clientX, y0: e.clientY, xr, yr, ax: xa.p2l(px), ay: ya.p2l(py)};
+    wrap.style.cursor = "move";
+    hide();
+  }, true);
+  window.addEventListener("mousemove", e => {
+    if (!drag) return;
+    e.preventDefault();
+    const fx = Math.exp(-(e.clientX - drag.x0) / 150);   // drag right -> smaller time range (zoom in)
+    const fy = Math.exp((e.clientY - drag.y0) / 150);    // drag up -> smaller value range (zoom in)
+    const xa = div._fullLayout.xaxis;
+    const nx = drag.xr.map(v => drag.ax + (v - drag.ax) * fx);
+    const ny = drag.yr.map(v => drag.ay + (v - drag.ay) * fy);
+    if (frame) cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => {
+      Plotly.relayout(div, {"xaxis.range": nx.map(v => xa.l2r(v)), "yaxis.range": ny});
+      hide();
+    });
+  });
+  window.addEventListener("mouseup", () => {
+    if (!drag) return;
+    drag = null;
+    wrap.style.cursor = "";
+  });
 });
 </script>
 """
