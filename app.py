@@ -38,8 +38,8 @@ h1, h2, h3 { font-family: 'Source Serif 4', Georgia, serif !important; font-weig
   .only-desktop { display: none; }
   .only-mobile { display: inline; }
   .st-key-go-deeper h3, .st-key-go-deeper [data-testid="stHeading"] { text-align: center; justify-content: center; }
-  .st-key-go-deeper [data-testid="stPageLink"] { display: flex; justify-content: center; }
-  .st-key-go-deeper [data-testid="stPageLink"] a { margin: 0 auto; }
+  .st-key-go-deeper [data-testid="stVerticalBlock"] { align-items: center !important; }
+  .st-key-go-deeper [data-testid="stElementContainer"] { align-self: center !important; }
 }
 /* tables: no rubber-band stretching when there is nothing more to scroll */
 [data-testid="stDataFrame"], [data-testid="stDataFrame"] * { overscroll-behavior: none !important; }
