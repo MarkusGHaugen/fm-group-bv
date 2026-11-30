@@ -15,11 +15,12 @@ st.set_page_config(page_title="Growth + Value Portfolio", layout="wide")
 
 
 @st.cache_data(ttl=24 * 3600, show_spinner="Downloading data from Yahoo Finance and FRED...")
-def load():
-    return s.load_all()
+def load(tickers, start, end):
+    # arguments are the cache key: changing tickers or dates in strategy.py downloads fresh data
+    return s.load_all(start, end)
 
 
-prices, returns_full, rf_full, bi = load()
+prices, returns_full, rf_full, bi = load(tuple(sorted(set(s.TICKERS) | set(s.BENCH_TICKERS))), s.START, s.END)
 
 # --- Sidebar: assumptions the investor can change ---------------------------
 st.sidebar.header("Assumptions")
