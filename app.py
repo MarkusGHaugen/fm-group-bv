@@ -129,8 +129,8 @@ def header(title, subtitle):
 
 def chart_help():
     st.markdown(
-        '<p class="muted"><span class="only-desktop">Hover for values. Scroll to zoom, drag to move, double-click '
-        'to reset. Shift + drag: right/left zooms in/out on time, up/down on height.</span>'
+        '<p class="muted"><span class="only-desktop">Scroll to zoom, double-click to reset. '
+        'Shift + drag: right/left zooms in/out on time, up/down on height.</span>'
         '<span class="only-mobile">Tap a chart to see the values on that date. Open the menu (top left) to change '
         'the assumptions or the page.</span></p>', unsafe_allow_html=True)
 
@@ -153,6 +153,19 @@ def crisis_display(table):
     t = table.copy()
     t.index = [f"{period} – {metric.lower()}" for period, metric in t.index]
     return t.style.format("{:.1%}")
+
+
+def go_deeper(current):
+    """Links to every other page, at the bottom of each page."""
+    st.divider()
+    st.subheader("Go deeper")
+    links = [(k, label) for k, label in [("overview", "Overview"), ("results", "All results"),
+                                         ("risk", "Risk and crises"), ("signal", "The signal"),
+                                         ("portfolio", "The portfolio"), ("method", "Method and checks")]
+             if k != current]
+    for col, (k, label) in zip(st.columns(len(links)), links):
+        with col:
+            st.page_link(P[k], label=label, icon=":material/arrow_forward:")
 
 
 def growth_chart(height=480):
@@ -223,13 +236,7 @@ def page_overview():
                 st.markdown("The signal is switched off: the portfolio holds the base weights every year.")
             st.page_link(P["signal"], label="How the signal works", icon=":material/arrow_forward:")
 
-    st.subheader("Go deeper")
-    g = st.columns(5)
-    for col, (page, label) in zip(g, [(P["results"], "All results"), (P["risk"], "Risk and crises"),
-                                       (P["signal"], "The signal"), (P["portfolio"], "The portfolio"),
-                                       (P["method"], "Method and checks")]):
-        with col:
-            st.page_link(page, label=label, icon=":material/arrow_forward:")
+    go_deeper("overview")
 
 
 def page_results():
@@ -256,6 +263,7 @@ def page_results():
     annual = rets.groupby(rets.index.year).apply(lambda r: (1 + r).prod() - 1)
     annual.insert(0, "Regime", signal["regime"].values)
     st.dataframe(annual.style.format({c: "{:.1%}" for c in rets.columns}), width="stretch")
+    go_deeper("results")
 
 
 def page_risk():
@@ -274,6 +282,7 @@ def page_risk():
         st.dataframe(crisis_display(crisis), width="stretch")
         st.caption("Return and largest fall inside each period. Financial crisis and COVID-19 dates follow the "
                    "S&P 500 peak and trough.")
+    go_deeper("risk")
 
 
 def page_signal():
@@ -300,6 +309,7 @@ def page_signal():
                  .style.format({"Indicator": "{:.0f}%", "Threshold": "{:.0f}%", "Traded": "{:.0%}"}),
                  width="stretch")
     st.caption("Traded = share of the portfolio bought or sold that January (the first year is the initial purchase).")
+    go_deeper("signal")
 
 
 def page_portfolio():
@@ -309,9 +319,11 @@ def page_portfolio():
     st.dataframe(pd.DataFrame(rows).set_index("ETF").style.format({"Base": "{:.0%}", "Defensive": "{:.0%}"}),
                  width="stretch")
     st.caption("Benchmarks: 70/30 = 70% SPY (S&P 500) and 30% AGG, rebalanced every January; SPY = 100% S&P 500.")
-    line_chart(details["weights"], "Weights held (rebalanced each January, drifting in between)", height=420,
-               pct=True, tickformat=".0%", theme=THEME, dashed=())
+    line_chart(details["weights"], "Weights held (rebalanced each January, drifting in between; "
+               "shaded: defensive years)", height=420, pct=True, tickformat=".0%", theme=THEME, dashed=(),
+               shade=shade)
     chart_help()
+    go_deeper("portfolio")
 
 
 def page_method():
@@ -342,6 +354,7 @@ def page_method():
     st.markdown("- GitHub: https://github.com/MarkusGHaugen/fm-group-bv\n"
                 "- Notebook (Colab): https://colab.research.google.com/github/MarkusGHaugen/fm-group-bv/blob/main/"
                 "FM_group_BV_backtest.ipynb")
+    go_deeper("method")
 
 
 P = {
