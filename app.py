@@ -38,11 +38,19 @@ h1, h2, h3 { font-family: 'Source Serif 4', Georgia, serif !important; font-weig
   .only-desktop { display: none; }
   .only-mobile { display: inline; }
   .st-key-go-deeper h3, .st-key-go-deeper [data-testid="stHeading"] { text-align: center; justify-content: center; }
+  .st-key-kpis [data-testid="stHorizontalBlock"] { flex-flow: row wrap !important; gap: 0.6rem !important; }
+  .st-key-kpis [data-testid="stColumn"] { flex: 1 1 calc(50% - 0.3rem) !important; width: calc(50% - 0.3rem) !important;
+                                          min-width: calc(50% - 0.3rem) !important; }
+  .st-key-kpis [data-testid="stMetric"] { padding: 0.7rem 0.75rem !important; }
+  .st-key-kpis [data-testid="stMetricValue"] { font-size: 1.45rem !important; }
+  .st-key-kpis [data-testid="stMetricLabel"] p { font-size: 0.8rem !important; }
+  .st-key-kpis [data-testid="stMetricDelta"] { font-size: 0.72rem !important; }
   .st-key-go-deeper [data-testid="stVerticalBlock"] { align-items: center !important; }
   .st-key-go-deeper [data-testid="stElementContainer"] { align-self: center !important; }
 }
-/* tables: no rubber-band stretching when there is nothing more to scroll */
-[data-testid="stDataFrame"], [data-testid="stDataFrame"] * { overscroll-behavior: none !important; }
+/* tables: no sideways rubber-band stretching; vertical scrolling passes on to the page */
+[data-testid="stDataFrame"], [data-testid="stDataFrame"] * { overscroll-behavior-x: none !important;
+                                                              overscroll-behavior-y: auto !important; }
 </style>""", unsafe_allow_html=True)
 
 ETF_INFO = {
@@ -136,8 +144,7 @@ def chart_help():
     st.markdown(
         '<p class="muted"><span class="only-desktop">Scroll to zoom, double-click to reset. '
         'Shift + drag: right/left zooms in/out on time, up/down on height.</span>'
-        '<span class="only-mobile">Tap a chart to see the values. Swipe sideways to move in time, pinch to zoom, '
-        'double-tap to reset. Open the menu (top left) to change the assumptions or the page.</span></p>', unsafe_allow_html=True)
+        '<span class="only-mobile">Swipe sideways to move in time, pinch to zoom, double tap to reset.</span></p>', unsafe_allow_html=True)
 
 
 PCT_ROWS = {"Annualised mean return", "CAGR", "Annualised volatility", "Alpha vs 70/30 (annualised)",
@@ -159,10 +166,56 @@ def formatted(table):
     return out
 
 
+CRISIS_SHORT = {"Global financial crisis (9 Oct 2007 - 9 Mar 2009)": "Financial crisis 2007–09",
+                "Calendar year 2008": "Year 2008", "COVID-19 crash (19 Feb - 23 Mar 2020)": "COVID crash 2020",
+                "Calendar year 2020": "Year 2020", "Inflation / rate shock (2022)": "Rate shock 2022"}
+
+
 def crisis_display(table):
     t = table.copy()
-    t.index = [f"{period} – {metric.lower()}" for period, metric in t.index]
-    return t.style.format("{:.1%}")
+    cols = list(t.columns)
+    t.insert(0, "Period", [CRISIS_SHORT.get(p, p) for p, _ in t.index])
+    t.insert(1, "Measure", ["Return" if m == "Return" else "Max fall" for _, m in t.index])
+    return t.reset_index(drop=True).style.format({c: "{:.1%}" for c in cols})
+
+
+def checklist(checks):
+    """Model checks that tick themselves off as they scroll into view (a red cross if a check fails)."""
+    import html as _html
+    rows = "".join(
+        f'<li class="mc-row" data-ok="{int(bool(ok))}"><span class="mc-icon"><svg viewBox="0 0 24 24">'
+        f'<path class="mc-mark" d="{"M6 12.5l4 4 8-9" if ok else "M7 7l10 10M17 7L7 17"}"/></svg></span>'
+        f'<span class="mc-text">{_html.escape(name)}</span></li>' for name, ok in checks.items())
+    st.html(f"""
+<style>
+.mc-list {{ list-style: none; margin: 0; padding: 0; }}
+.mc-row {{ display: flex; align-items: center; gap: 0.75rem; padding: 0.45rem 0; color: #1B2A41; }}
+.mc-text {{ opacity: 0.5; transition: opacity 0.4s ease; line-height: 1.4; }}
+.mc-icon {{ flex: 0 0 26px; width: 26px; height: 26px; border-radius: 50%; border: 2px solid rgba(27,42,65,0.25);
+            box-sizing: border-box; display: flex; align-items: center; justify-content: center;
+            transition: background 0.35s ease, border-color 0.35s ease; }}
+.mc-icon svg {{ width: 16px; height: 16px; }}
+.mc-mark {{ fill: none; stroke: #fff; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round;
+            stroke-dasharray: 30; stroke-dashoffset: 30; transition: stroke-dashoffset 0.45s ease 0.15s; }}
+.mc-row.done .mc-text {{ opacity: 1; }}
+.mc-row.done .mc-mark {{ stroke-dashoffset: 0; }}
+.mc-row.done[data-ok="1"] .mc-icon {{ background: #2F6F5E; border-color: #2F6F5E; }}
+.mc-row.done[data-ok="0"] .mc-icon {{ background: #B4533C; border-color: #B4533C; }}
+</style>
+<ul class="mc-list" id="mc-list">{rows}</ul>
+<script>
+(() => {{
+  const rows = [...document.querySelectorAll("#mc-list .mc-row")];
+  if (!("IntersectionObserver" in window)) {{ rows.forEach(r => r.classList.add("done")); return; }}
+  const io = new IntersectionObserver(entries => {{
+    entries.filter(e => e.isIntersecting).forEach((e, k) => {{
+      setTimeout(() => e.target.classList.add("done"), k * 180);   // one after the other
+      io.unobserve(e.target);
+    }});
+  }}, {{rootMargin: "0px 0px -20% 0px"}});                          // ticks once a row is past the lower fifth
+  rows.forEach(r => io.observe(r));
+}})();
+</script>""", unsafe_allow_javascript=True)
 
 
 def go_deeper(current):
@@ -196,7 +249,7 @@ def page_overview():
            "rebalanced every January. When US stocks look expensive, it moves a little from growth to value "
            f"stocks and from stocks to bonds. Backtest {y0}–{y1}, after trading costs. Not a forecast.")
 
-    c = st.columns(4)
+    c = st.container(key="kpis").columns(4)
     c[0].metric("Growth per year", pct(perf.loc["CAGR", S], 2),
                 f'{(perf.loc["CAGR", S] - perf.loc["CAGR", B]) * 100:+.2f} pts vs 70/30', border=True,
                 help="Compound annual growth rate: the rate the money actually grew at.")
@@ -291,9 +344,9 @@ def page_risk():
     if crisis.empty:
         st.caption("No stress period falls inside the selected sample.")
     else:
-        st.dataframe(crisis_display(crisis), width="stretch", height=rows_height(crisis))
-        st.caption("Return and largest fall inside each period. Financial crisis and COVID-19 dates follow the "
-                   "S&P 500 peak and trough.")
+        st.dataframe(crisis_display(crisis), width="stretch", height=rows_height(crisis), hide_index=True)
+        st.caption("Return and largest fall (max drawdown) inside each period. Financial crisis: 9 Oct 2007 – "
+                   "9 Mar 2009; COVID crash: 19 Feb – 23 Mar 2020 (S&P 500 peak to trough).")
     go_deeper("risk")
 
 
@@ -342,8 +395,7 @@ def page_method():
     header("Method and checks", "How the numbers are made, and what to keep in mind.")
     st.subheader("Model checks")
     checks = s.integrity_checks(rets, signal, details, rf, tc_bps / 10_000)
-    for name, ok in checks.items():
-        st.markdown(f"{':material/check_circle:' if ok else ':material/cancel:'} {name}")
+    checklist(checks)
     st.subheader("Data and assumptions")
     st.markdown(
         "- Daily adjusted prices from Yahoo Finance (dividends included, fund fees already in the price); "
