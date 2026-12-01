@@ -9,6 +9,7 @@ Plotly.js in an HTML component, so the hover behaviour can be customised:
   - everything disappears when the mouse leaves the chart
 Touch screens: tap for values, swipe sideways to move in time, pinch to zoom on time, double-tap to
 reset; up/down swipes scroll the page, and the y-axis always fits the lines shown.
+Phones: a slider right under the x-axis shows the date line and values, like hovering does on a computer.
 """
 import json
 
@@ -27,16 +28,24 @@ FALLBACK = {"dark": ["#83c9ff", "#0068c9", "#ff8c8c", "#7defa1", "#ffd16a", "#c9
 THEMES = {
     "dark": dict(font="#fafafa", grid="rgba(250,250,250,0.10)", box_bg="rgba(20,22,28,0.92)",
                  box_border="rgba(250,250,250,0.25)", spike="rgba(250,250,250,0.6)",
-                 shade="rgba(250,250,250,0.06)", dot_edge="#0e1117"),
+                 shade="rgba(250,250,250,0.06)", dot_edge="#0e1117", grid2="rgba(250,250,250,0.22)"),
     "light": dict(font="#1B2A41", grid="rgba(27,42,65,0.10)", box_bg="rgba(250,249,245,0.97)",
                   box_border="rgba(27,42,65,0.22)", spike="rgba(27,42,65,0.55)",
-                  shade="rgba(27,42,65,0.06)", dot_edge="#EFEDE6"),
+                  shade="rgba(27,42,65,0.06)", dot_edge="#EFEDE6", grid2="rgba(27,42,65,0.18)"),
 }
 
 TEMPLATE = r"""
 <div id="wrap" style="position:relative;width:100%;height:__H__px;">
   <div id="ttl" style="display:none;font:600 15px 'Source Sans Pro',sans-serif;color:__FONT__;padding:2px 4px 0;line-height:1.3;"></div>
   <div id="chart" style="width:100%;height:__H__px;"></div>
+  <div id="scrub" style="display:none;position:relative;height:24px;cursor:pointer;">
+    <div id="track" style="position:absolute;top:11px;height:2px;border-radius:1px;background:__GRID2__;"></div>
+    <div id="thumb" style="position:absolute;top:4px;width:16px;height:16px;margin-left:-8px;border-radius:50%;
+         box-sizing:border-box;background:#fff;border:1.5px solid __FONT__;box-shadow:0 1px 3px rgba(0,0,0,0.15);
+         transition:background 0.15s ease,transform 0.15s ease;"></div>
+  </div>
+  <div id="cap" style="display:none;font:11px 'Source Sans Pro',sans-serif;color:__FONT__;opacity:0.7;
+       white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:1px 0 0;"></div>
   <div id="vline" style="position:absolute;display:none;pointer-events:none;border-left:1.5px dotted __SPIKE__;"></div>
   <div id="dots"></div>
   <div id="box" style="position:absolute;display:none;pointer-events:none;padding:8px 12px;border-radius:6px;
@@ -90,7 +99,13 @@ if (narrow) {
   layout.yaxis.title = {text: ""};
   box.style.font = "11px 'Source Sans Pro',sans-serif";
   box.style.padding = "6px 8px";
-  const h = D.height - ttl.offsetHeight;
+  layout.margin.b = 24;                // the slider sits right under the date labels
+  const scrubEl = document.getElementById("scrub"), capEl = document.getElementById("cap");
+  scrubEl.style.display = "block";
+  capEl.style.display = "block";
+  capEl.textContent = "Swipe sideways to move in time, pinch to zoom, double tap to reset.";
+  for (let fs = 11; fs > 8.5 && capEl.scrollWidth > capEl.clientWidth; fs -= 0.5) capEl.style.fontSize = fs + "px";
+  const h = D.height - ttl.offsetHeight - 24 - capEl.offsetHeight;
   layout.height = h;
   div.style.height = h + "px";
 }
@@ -112,6 +127,8 @@ function hide() {
   box.style.display = "none";
   dots.forEach(d => d.style.display = "none");
 }
+
+const xs = D.x.map(v => Date.parse(v + "T00:00:00Z"));
 
 Plotly.newPlot(div, traces, layout, config).then(() => {
   div.on("plotly_hover", ev => {
@@ -147,7 +164,78 @@ Plotly.newPlot(div, traces, layout, config).then(() => {
   document.addEventListener("mouseout", e => { if (!e.relatedTarget) hide(); });
   document.documentElement.addEventListener("mouseleave", hide);
   window.addEventListener("blur", hide);
-  document.addEventListener("touchstart", e => { if (!div.contains(e.target)) hide(); }, {passive: true});
+  const scrub = document.getElementById("scrub"), thumb = document.getElementById("thumb"),
+        track = document.getElementById("track");
+  document.addEventListener("touchstart", e => {
+    if (!div.contains(e.target) && !scrub.contains(e.target)) hide();
+  }, {passive: true});
+
+  // ---- Phones: a slider under the x-axis does what hovering does on a computer ----------------
+  function showAt(k) {
+    const fl = div._fullLayout, xa = fl.xaxis, ya = fl.yaxis;
+    const px = xa._offset + xa.l2p(xs[k]);
+    vline.style.left = px + "px";
+    vline.style.top = (div.offsetTop + ya._offset) + "px";
+    vline.style.height = ya._length + "px";
+    vline.style.display = "block";
+    let html = "<b>" + fmtDate(D.x[k]) + "</b>";
+    for (let i = 0; i < n; i++) {
+      const y = D.series[i].y[k];
+      if (div.data[i].visible === "legendonly" || y === null) { dots[i].style.display = "none"; continue; }
+      dots[i].style.left = px + "px";
+      dots[i].style.top = (div.offsetTop + ya._offset + ya.l2p(y)) + "px";
+      const inside = y >= Math.min(...ya.range) && y <= Math.max(...ya.range);
+      dots[i].style.display = inside ? "block" : "none";
+      html += "<br><span style='color:" + D.series[i].color + "'>&#9473;&#9473;</span> " +
+              D.series[i].name + " : " + fmt(y);
+    }
+    box.innerHTML = html;
+    box.style.right = (fl.width - (xa._offset + xa._length) + 10) + "px";
+    box.style.bottom = (fl.height - (ya._offset + ya._length) + 10) + "px";
+    box.style.display = "block";
+  }
+  function nearest(l) {                    // index of the date closest to l (ms)
+    let lo = 0, hi = xs.length - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (xs[m] < l) lo = m; else hi = m; }
+    return (l - xs[lo] < xs[hi] - l) ? lo : hi;
+  }
+  let scrubK = null, scrubbing = false;
+  function placeScrub() {
+    const xa = div._fullLayout.xaxis;
+    track.style.left = xa._offset + "px";
+    track.style.width = xa._length + "px";
+    const r = xa.range.map(v => xa.r2l(v));
+    if (scrubK === null || xs[scrubK] < r[0] || xs[scrubK] > r[1]) scrubK = nearest(Math.min(r[1], xs[xs.length - 1]));
+    thumb.style.left = (xa._offset + xa.l2p(xs[scrubK])) + "px";
+  }
+  function scrubTo(clientX) {
+    const xa = div._fullLayout.xaxis, rect = scrub.getBoundingClientRect();
+    const p = Math.max(0, Math.min(xa._length, clientX - rect.left - xa._offset));
+    const r = xa.range.map(v => xa.r2l(v));
+    let k = nearest(xa.p2l(p));
+    if (xs[k] < r[0] && k < xs.length - 1) k++;
+    if (xs[k] > r[1] && k > 0) k--;
+    scrubK = k;
+    thumb.style.left = (xa._offset + xa.l2p(xs[k])) + "px";
+    showAt(k);
+  }
+  if (narrow) {
+    placeScrub();
+    div.on("plotly_relayout", placeScrub);
+    window.addEventListener("resize", () => setTimeout(placeScrub, 50));
+    scrub.addEventListener("pointerdown", e => {
+      scrubbing = true;
+      scrub.setPointerCapture(e.pointerId);
+      thumb.style.background = D.font;
+      thumb.style.transform = "scale(1.15)";
+      scrubTo(e.clientX);
+      e.preventDefault();
+    });
+    scrub.addEventListener("pointermove", e => { if (scrubbing) scrubTo(e.clientX); });
+    const end = () => { scrubbing = false; thumb.style.background = "#fff"; thumb.style.transform = ""; };
+    scrub.addEventListener("pointerup", end);
+    scrub.addEventListener("pointercancel", end);
+  }
 
   // Shift + drag: stretch the axes around the point where the drag started.
   // Right = zoom in on time, left = zoom out; up = zoom in on height, down = zoom out.
@@ -195,7 +283,6 @@ Plotly.newPlot(div, traces, layout, config).then(() => {
   document.head.appendChild(css);
   document.addEventListener("gesturestart", e => e.preventDefault());
 
-  const xs = D.x.map(v => Date.parse(v + "T00:00:00Z"));
   const full = [xs[0], xs[xs.length - 1]];
   const minSpan = 30 * 864e5;                          // never closer than about one month
   function fitY(x0, x1) {
@@ -228,6 +315,7 @@ Plotly.newPlot(div, traces, layout, config).then(() => {
   const curX = () => div._fullLayout.xaxis.range.map(v => div._fullLayout.xaxis.r2l(v));
   let g = null, lastTap = 0;
   wrap.addEventListener("touchstart", e => {
+    if (scrub.contains(e.target)) { g = null; return; }      // the slider handles its own touches
     const xa = div._fullLayout.xaxis, rect = div.getBoundingClientRect();
     if (e.touches.length === 1) {
       const t0 = e.touches[0];
@@ -308,6 +396,6 @@ def line_chart(df, title, height=450, pct=False, tickformat=None, ytitle=None, s
         "font": t["font"], "grid": t["grid"], "shadeColor": t["shade"], "dotEdge": t["dot_edge"],
     }
     html = (TEMPLATE.replace("__DATA__", json.dumps(data)).replace("__H__", str(height))
-            .replace("__SPIKE__", t["spike"]).replace("__FONT__", t["font"])
+            .replace("__SPIKE__", t["spike"]).replace("__GRID2__", t["grid2"]).replace("__FONT__", t["font"])
             .replace("__BOXBG__", t["box_bg"]).replace("__BOXBORDER__", t["box_border"]))
     components.html(html, height=height + 10)

@@ -38,15 +38,16 @@ h1, h2, h3 { font-family: 'Source Serif 4', Georgia, serif !important; font-weig
   .only-desktop { display: none; }
   .only-mobile { display: inline; }
   .st-key-go-deeper h3, .st-key-go-deeper [data-testid="stHeading"] { text-align: center; justify-content: center; }
-  .st-key-kpis [data-testid="stHorizontalBlock"] { flex-flow: row wrap !important; gap: 0.6rem !important; }
-  .st-key-kpis [data-testid="stColumn"] { flex: 1 1 calc(50% - 0.3rem) !important; width: calc(50% - 0.3rem) !important;
+  [data-testid="stElementContainer"]:has(.chart-help) { display: none !important; }
+  [class*="st-key-kpis"] [data-testid="stHorizontalBlock"] { flex-flow: row wrap !important; gap: 0.6rem !important; }
+  [class*="st-key-kpis"] [data-testid="stColumn"] { flex: 1 1 calc(50% - 0.3rem) !important; width: calc(50% - 0.3rem) !important;
                                           min-width: calc(50% - 0.3rem) !important; }
-  .st-key-kpis [data-testid="stMetric"] { padding: 0.7rem 0.75rem !important; }
-  .st-key-kpis [data-testid="stMetricValue"] { font-size: 1.45rem !important; }
-  .st-key-kpis [data-testid="stMetricLabel"] p { font-size: 0.8rem !important; }
-  .st-key-kpis [data-testid="stMetricLabel"], .st-key-kpis [data-testid="stMetricLabel"] * {
+  [class*="st-key-kpis"] [data-testid="stMetric"] { padding: 0.7rem 0.75rem !important; }
+  [class*="st-key-kpis"] [data-testid="stMetricValue"] { font-size: 1.45rem !important; }
+  [class*="st-key-kpis"] [data-testid="stMetricLabel"] p { font-size: 0.8rem !important; }
+  [class*="st-key-kpis"] [data-testid="stMetricLabel"], [class*="st-key-kpis"] [data-testid="stMetricLabel"] * {
       white-space: normal !important; overflow: visible !important; text-overflow: clip !important; }
-  .st-key-kpis [data-testid="stMetricDelta"] { font-size: 0.72rem !important; }
+  [class*="st-key-kpis"] [data-testid="stMetricDelta"] { font-size: 0.72rem !important; }
   .st-key-go-deeper [data-testid="stVerticalBlock"] { align-items: center !important; }
   .st-key-go-deeper [data-testid="stElementContainer"] { align-self: center !important; }
 }
@@ -144,9 +145,8 @@ def header(title, subtitle):
 
 def chart_help():
     st.markdown(
-        '<p class="muted"><span class="only-desktop">Scroll to zoom, double-click to reset. '
-        'Shift + drag: right/left zooms in/out on time, up/down on height.</span>'
-        '<span class="only-mobile">Swipe sideways to move in time, pinch to zoom, double tap to reset.</span></p>', unsafe_allow_html=True)
+        '<p class="muted chart-help">Scroll to zoom, double-click to reset. '
+        'Shift + drag: right/left zooms in/out on time, up/down on height.</p>', unsafe_allow_html=True)
 
 
 PCT_ROWS = {"Annualised mean return", "CAGR", "Annualised volatility", "Alpha vs 70/30 (annualised)",
@@ -209,7 +209,36 @@ def checklist(checks):
 <ul class="mc-list" id="mc-list">{rows}</ul>
 <script>
 (() => {{
-  const rows = [...document.querySelectorAll("#mc-list .mc-row")];
+  const list = document.getElementById("mc-list");
+  const rows = [...list.querySelectorAll(".mc-row")];
+  if (window.matchMedia("(max-width: 640px)").matches) {{
+    // Phones: tick one by one while scrolling. The first tick comes when the bottom of the screen reaches the
+    // middle of the first "Data and assumptions" bullet, the last when "Taxes are not modelled" is in view.
+    const findLi = start => [...document.querySelectorAll("li")].find(li => li.textContent.trim().startsWith(start));
+    let done = 0, queue = 0, scrolled = false, last = 0;
+    function tickUpTo(target) {{
+      while (queue < target) {{
+        const r = rows[queue++];
+        const wait = Math.max(0, last + 160 - performance.now());       // at least 160 ms between ticks
+        last = performance.now() + wait;
+        setTimeout(() => r.classList.add("done"), wait);
+      }}
+    }}
+    function update() {{
+      if (!list.isConnected) {{ document.removeEventListener("scroll", onScroll, true); return; }}
+      if (!scrolled) return;
+      const a = findLi("Daily adjusted prices"), b = findLi("Taxes are not modelled");
+      if (!a || !b) return;
+      const vh = window.innerHeight, ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+      const start = ra.top + ra.height / 2, stop = rb.bottom;
+      if (start > vh) return;
+      const t = Math.max(0, Math.min(1, (vh - start) / Math.max(1, stop - start)));
+      tickUpTo(1 + Math.floor(t * (rows.length - 1) + 1e-9));
+    }}
+    function onScroll() {{ scrolled = true; requestAnimationFrame(update); }}
+    document.addEventListener("scroll", onScroll, {{capture: true, passive: true}});
+    return;
+  }}
   if (!("IntersectionObserver" in window)) {{ rows.forEach(r => r.classList.add("done")); return; }}
   const io = new IntersectionObserver(entries => {{
     entries.filter(e => e.isIntersecting).forEach((e, k) => {{
@@ -340,15 +369,17 @@ def page_risk():
     line_chart(s.drawdown(rets), "Drawdown from previous peak", height=440, pct=True, tickformat=".0%",
                theme=THEME)
     chart_help()
-    c = st.columns(3)
-    c[0].metric("Worst fall (strategy)", pct(perf.loc["Max drawdown", S]), border=True)
-    c[1].metric("Worst fall (70/30)", pct(perf.loc["Max drawdown", B]), border=True)
-    c[2].metric("Worst fall (S&P 500)", pct(perf.loc["Max drawdown", M]), border=True)
+    figs = [("Worst fall (strategy)", S), ("Worst fall (no signal)", "Signal off"),
+            ("Worst fall (70/30)", B), ("Worst fall (S&P 500)", M)]
+    figs = [(label, col) for label, col in figs if col in perf.columns]
+    for col_box, (label, col) in zip(st.container(key="kpis-risk").columns(len(figs)), figs):
+        col_box.metric(label, pct(perf.loc["Max drawdown", col]), border=True)
     st.subheader("Stress periods")
     if crisis.empty:
         st.caption("No stress period falls inside the selected sample.")
     else:
-        st.dataframe(crisis_display(crisis), width="stretch", height=rows_height(crisis), hide_index=True)
+        st.dataframe(crisis_display(crisis), width="stretch", height=rows_height(crisis), hide_index=True,
+                     column_config={"Period": st.column_config.TextColumn(pinned=True)})
         st.caption("Return and largest fall (max drawdown) inside each period. Financial crisis: 9 Oct 2007 – "
                    "9 Mar 2009; COVID crash: 19 Feb – 23 Mar 2020 (S&P 500 peak to trough).")
     go_deeper("risk")
