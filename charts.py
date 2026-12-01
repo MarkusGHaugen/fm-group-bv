@@ -46,9 +46,10 @@ TEMPLATE = r"""
   </div>
   <div id="cap" style="display:none;font:11px 'Source Sans Pro',sans-serif;color:__FONT__;opacity:0.7;
        white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:1px 0 0;"></div>
-  <div id="vline" style="position:absolute;display:none;pointer-events:none;border-left:1.5px dotted __SPIKE__;"></div>
-  <div id="dots"></div>
-  <div id="box" style="position:absolute;display:none;pointer-events:none;padding:8px 12px;border-radius:6px;
+  <div id="vline" style="position:absolute;display:none;pointer-events:none;z-index:5;width:1.5px;margin-left:-0.75px;
+       background:repeating-linear-gradient(to bottom,__SPIKE__ 0 3px,transparent 3px 6px);"></div>
+  <div id="dots" style="position:absolute;top:0;left:0;z-index:6;"></div>
+  <div id="box" style="position:absolute;display:none;pointer-events:none;z-index:7;padding:8px 12px;border-radius:6px;
        font:13px 'Source Sans Pro',sans-serif;line-height:1.55;color:__FONT__;
        background:__BOXBG__;border:1px solid __BOXBORDER__;white-space:nowrap;"></div>
 </div>
@@ -122,6 +123,18 @@ const fmt = v => D.pct ? (v * 100).toFixed(2) + "%" : v.toFixed(D.decimals) + D.
 const fmtDate = x => new Date(String(x).slice(0, 10) + "T00:00:00Z")
   .toLocaleDateString("en-US", {month: "short", day: "numeric", year: "numeric", timeZone: "UTC"});
 
+function placeBox(fl, xa, ya) {
+  if (narrow) {
+    box.style.right = box.style.bottom = "";
+    box.style.left = (xa._offset + 6) + "px";
+    box.style.top = (div.offsetTop + ya._offset + 6) + "px";
+  } else {
+    box.style.left = box.style.top = "";
+    box.style.right = (fl.width - (xa._offset + xa._length) + 10) + "px";
+    box.style.bottom = (fl.height - (ya._offset + ya._length) + 10) + "px";
+  }
+}
+
 function hide() {
   vline.style.display = "none";
   box.style.display = "none";
@@ -152,9 +165,7 @@ Plotly.newPlot(div, traces, layout, config).then(() => {
               D.series[i].name + " : " + fmt(p.y);
     }
     box.innerHTML = html;
-    const fl = div._fullLayout;
-    box.style.right = (fl.width - (xa._offset + xa._length) + 10) + "px";
-    box.style.bottom = (fl.height - (ya._offset + ya._length) + 10) + "px";
+    placeBox(div._fullLayout, xa, ya);
     box.style.display = "block";
   });
   div.on("plotly_unhover", hide);
@@ -190,8 +201,7 @@ Plotly.newPlot(div, traces, layout, config).then(() => {
               D.series[i].name + " : " + fmt(y);
     }
     box.innerHTML = html;
-    box.style.right = (fl.width - (xa._offset + xa._length) + 10) + "px";
-    box.style.bottom = (fl.height - (ya._offset + ya._length) + 10) + "px";
+    placeBox(fl, xa, ya);
     box.style.display = "block";
   }
   function nearest(l) {                    // index of the date closest to l (ms)

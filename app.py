@@ -39,15 +39,6 @@ h1, h2, h3 { font-family: 'Source Serif 4', Georgia, serif !important; font-weig
   .only-mobile { display: inline; }
   .st-key-go-deeper h3, .st-key-go-deeper [data-testid="stHeading"] { text-align: center; justify-content: center; }
   [data-testid="stElementContainer"]:has(.chart-help) { display: none !important; }
-  [class*="st-key-kpis"] [data-testid="stHorizontalBlock"] { flex-flow: row wrap !important; gap: 0.6rem !important; }
-  [class*="st-key-kpis"] [data-testid="stColumn"] { flex: 1 1 calc(50% - 0.3rem) !important; width: calc(50% - 0.3rem) !important;
-                                          min-width: calc(50% - 0.3rem) !important; }
-  [class*="st-key-kpis"] [data-testid="stMetric"] { padding: 0.7rem 0.75rem !important; }
-  [class*="st-key-kpis"] [data-testid="stMetricValue"] { font-size: 1.45rem !important; }
-  [class*="st-key-kpis"] [data-testid="stMetricLabel"] p { font-size: 0.8rem !important; }
-  [class*="st-key-kpis"] [data-testid="stMetricLabel"], [class*="st-key-kpis"] [data-testid="stMetricLabel"] * {
-      white-space: normal !important; overflow: visible !important; text-overflow: clip !important; }
-  [class*="st-key-kpis"] [data-testid="stMetricDelta"] { font-size: 0.72rem !important; }
   .st-key-go-deeper [data-testid="stVerticalBlock"] { align-items: center !important; }
   .st-key-go-deeper [data-testid="stElementContainer"] { align-self: center !important; }
 }
@@ -181,6 +172,80 @@ def crisis_display(table):
     return t.reset_index(drop=True).style.format({c: "{:.1%}" for c in cols})
 
 
+def kpi_cards(cards, key):
+    """Key figures as equal, centred cards: 4 in a row on a computer, 2 x 2 on a phone.
+    The (?) in the top-right corner opens its explanation on tap or click."""
+    import html as _html
+    out = []
+    for c in cards:
+        help_html = ""
+        if c.get("help"):
+            help_html = (f'<button class="kc-q" type="button" aria-label="What is this?">?</button>'
+                         f'<div class="kc-tip">{_html.escape(c["help"])}</div>')
+        delta_html = ""
+        if c.get("delta") is not None:
+            d = c["delta"]
+            good = (d <= 0) if c.get("inverse") else (d >= 0)
+            arrow = "&#8593;" if d >= 0 else "&#8595;"
+            delta_html = (f'<span class="kc-delta {"good" if good else "bad"}">{arrow} '
+                          f'{_html.escape(c["fmt"].format(d))}</span>')
+        out.append(f'<div class="kc-card">{help_html}<div class="kc-label">{_html.escape(c["label"])}</div>'
+                   f'<div class="kc-value">{_html.escape(c["value"])}</div>{delta_html}</div>')
+    st.html(f"""
+<style>
+.kc-grid {{ display: grid; grid-template-columns: repeat({len(cards)}, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 1rem;
+            margin: 0.25rem 0 0.5rem; }}
+.kc-card {{ position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
+            text-align: center; gap: 0.35rem; padding: 1.1rem 1.6rem; border: 1px solid rgba(27,42,65,0.18);
+            border-radius: 0.5rem; color: #1B2A41; min-width: 0; }}
+.kc-label {{ font-size: 0.875rem; line-height: 1.3; }}
+.kc-value {{ font-size: 2.1rem; line-height: 1.1; }}
+.kc-delta {{ display: inline-block; font-size: 0.85rem; padding: 0.1rem 0.55rem; border-radius: 999px; }}
+.kc-delta.good {{ color: #1F6B47; background: rgba(33,195,84,0.10); }}
+.kc-delta.bad {{ color: #A3372A; background: rgba(255,43,43,0.09); }}
+.kc-q {{ position: absolute; top: 0.45rem; right: 0.45rem; width: 1.3rem; height: 1.3rem; padding: 0; border-radius: 50%;
+         border: 1.3px solid rgba(27,42,65,0.45); background: transparent; color: rgba(27,42,65,0.7);
+         font-family: inherit; font-size: 0.72rem; font-weight: 600; line-height: 1; cursor: pointer; display: flex; align-items: center;
+         justify-content: center; -webkit-tap-highlight-color: transparent; }}
+.kc-q:focus {{ outline: none; }}
+.kc-card.open .kc-q {{ background: #1B2A41; color: #fff; border-color: #1B2A41; }}
+.kc-tip {{ position: absolute; top: 2.1rem; right: 0.45rem; z-index: 10; width: max-content; max-width: min(15rem, 80vw);
+           padding: 0.5rem 0.7rem; border-radius: 0.4rem; background: #1B2A41; color: #fff; font-size: 0.8rem;
+           line-height: 1.4; text-align: left; box-shadow: 0 4px 14px rgba(0,0,0,0.18); opacity: 0;
+           transform: translateY(-4px); pointer-events: none; transition: opacity 0.15s ease, transform 0.15s ease; }}
+.kc-card.open .kc-tip {{ opacity: 1; transform: none; pointer-events: auto; }}
+@media (max-width: 640px) {{
+  .kc-grid {{ grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; }}
+  .kc-card {{ padding: 0.9rem 1.5rem; }}
+  .kc-label {{ font-size: 0.8rem; }}
+  .kc-value {{ font-size: 1.45rem; }}
+  .kc-delta {{ font-size: 0.72rem; }}
+  .kc-q {{ top: 0.35rem; right: 0.35rem; }}
+  .kc-tip {{ top: 1.9rem; right: 0.35rem; }}
+}}
+</style>
+<div class="kc-grid" id="kc-{key}">{"".join(out)}</div>
+<script>
+(() => {{
+  const grid = document.getElementById("kc-{key}");
+  if (!grid || grid.dataset.ready) return;
+  grid.dataset.ready = "1";
+  grid.addEventListener("click", e => {{
+    const q = e.target.closest(".kc-q");
+    if (!q) return;
+    const card = q.closest(".kc-card"), open = card.classList.contains("open");
+    grid.querySelectorAll(".kc-card.open").forEach(c => c.classList.remove("open"));
+    if (!open) card.classList.add("open");
+    e.stopPropagation();
+  }});
+  document.addEventListener("click", e => {{
+    if (!grid.isConnected) return;
+    if (!e.target.closest(".kc-card")) grid.querySelectorAll(".kc-card.open").forEach(c => c.classList.remove("open"));
+  }});
+}})();
+</script>""", unsafe_allow_javascript=True)
+
+
 def checklist(checks):
     """Model checks that tick themselves off as they scroll into view (a red cross if a check fails)."""
     import html as _html
@@ -282,19 +347,18 @@ def page_overview():
            "rebalanced every January. When US stocks look expensive, it moves a little from growth to value "
            f"stocks and from stocks to bonds. Backtest {y0}–{y1}, after trading costs. Not a forecast.")
 
-    c = st.container(key="kpis").columns(4)
-    c[0].metric("Growth per year", pct(perf.loc["CAGR", S], 2),
-                f'{(perf.loc["CAGR", S] - perf.loc["CAGR", B]) * 100:+.2f} pts vs 70/30', border=True,
-                help="Compound annual growth rate: the rate the money actually grew at.")
-    c[1].metric("Ups and downs (volatility)", pct(perf.loc["Annualised volatility", S]),
-                f'{(perf.loc["Annualised volatility", S] - perf.loc["Annualised volatility", B]) * 100:+.1f} pts vs 70/30',
-                delta_color="inverse", border=True, help="How much the yearly return swings. Lower = smoother.")
-    c[2].metric("Reward for risk (Sharpe)", f'{perf.loc["Sharpe ratio", S]:.2f}',
-                f'{perf.loc["Sharpe ratio", S] - perf.loc["Sharpe ratio", B]:+.2f} vs 70/30', border=True,
-                help="Return above the T-bill rate per unit of risk. Higher is better.")
-    c[3].metric("Worst fall", pct(perf.loc["Max drawdown", S]),
-                f'{(perf.loc["Max drawdown", S] - perf.loc["Max drawdown", B]) * 100:+.1f} pts vs 70/30', border=True,
-                help="Largest drop from a previous peak.")
+    cagr, vol = perf.loc["CAGR"], perf.loc["Annualised volatility"]
+    sharpe, mdd = perf.loc["Sharpe ratio"], perf.loc["Max drawdown"]
+    kpi_cards([
+        dict(label="Growth per year", value=pct(cagr[S], 2), delta=(cagr[S] - cagr[B]) * 100, fmt="{:+.2f} pts vs 70/30",
+             help="Compound annual growth rate: the rate the money actually grew at."),
+        dict(label="Ups and downs (volatility)", value=pct(vol[S]), delta=(vol[S] - vol[B]) * 100,
+             fmt="{:+.1f} pts vs 70/30", inverse=True, help="How much the yearly return swings. Lower = smoother."),
+        dict(label="Reward for risk (Sharpe)", value=f"{sharpe[S]:.2f}", delta=sharpe[S] - sharpe[B],
+             fmt="{:+.2f} vs 70/30", help="Return above the T-bill rate per unit of risk. Higher is better."),
+        dict(label="Worst fall", value=pct(mdd[S]), delta=(mdd[S] - mdd[B]) * 100, fmt="{:+.1f} pts vs 70/30",
+             help="Largest drop from a previous peak."),
+    ], key="overview")
 
     growth_chart()
     chart_help()
@@ -372,8 +436,7 @@ def page_risk():
     figs = [("Worst fall (strategy)", S), ("Worst fall (no signal)", "Signal off"),
             ("Worst fall (70/30)", B), ("Worst fall (S&P 500)", M)]
     figs = [(label, col) for label, col in figs if col in perf.columns]
-    for col_box, (label, col) in zip(st.container(key="kpis-risk").columns(len(figs)), figs):
-        col_box.metric(label, pct(perf.loc["Max drawdown", col]), border=True)
+    kpi_cards([dict(label=label, value=pct(perf.loc["Max drawdown", col])) for label, col in figs], key="risk")
     st.subheader("Stress periods")
     if crisis.empty:
         st.caption("No stress period falls inside the selected sample.")
