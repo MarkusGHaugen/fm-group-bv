@@ -221,7 +221,8 @@ def kpi_cards(cards, key):
   .kc-value {{ font-size: 1.45rem; }}
   .kc-delta {{ font-size: 0.72rem; }}
   .kc-q {{ top: 0.35rem; right: 0.35rem; }}
-  .kc-tip {{ top: 1.9rem; right: 0.35rem; }}
+  .kc-tip {{ top: 1.9rem; right: 0.35rem; max-width: min(13rem, 70vw); }}
+  .kc-card:nth-child(odd) .kc-tip {{ right: auto; left: 0.35rem; }}
 }}
 </style>
 <div class="kc-grid" id="kc-{key}">{"".join(out)}</div>
