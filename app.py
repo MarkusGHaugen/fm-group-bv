@@ -31,7 +31,7 @@ h1, h2, h3 { font-family: 'Source Serif 4', Georgia, serif !important; font-weig
 .muted { opacity: 0.72; font-size: 0.875rem; }
 .only-mobile { display: none; }
 /* chart captions start where the plot area starts and sit close under the chart */
-.chart-help { padding-left: 60px !important; margin: 0 !important; }
+.chart-help { padding-left: 60px !important; margin: 0 !important; font-size: 0.78rem !important; }
 [data-testid="stElementContainer"]:has(.chart-help) { margin-top: -1.9rem; margin-bottom: 0.6rem; }
 @media (max-width: 640px) {
   h1 { font-size: 1.75rem !important; line-height: 1.2 !important; }
