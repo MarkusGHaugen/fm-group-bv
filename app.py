@@ -30,7 +30,9 @@ h1, h2, h3 { font-family: 'Source Serif 4', Georgia, serif !important; font-weig
 .lead { font-size: 1.05rem; line-height: 1.55; max-width: 60rem; }
 .muted { opacity: 0.72; font-size: 0.875rem; }
 .only-mobile { display: none; }
-.chart-help { padding-left: 60px; margin-top: -2.6rem; }   /* starts where the plot area starts, close under it */
+/* chart captions start where the plot area starts and sit close under the chart */
+.chart-help { padding-left: 60px !important; margin: 0 !important; }
+[data-testid="stElementContainer"]:has(.chart-help) { margin-top: -1.9rem; margin-bottom: 0.6rem; }
 @media (max-width: 640px) {
   h1 { font-size: 1.75rem !important; line-height: 1.2 !important; }
   h2, h3 { font-size: 1.2rem !important; }
