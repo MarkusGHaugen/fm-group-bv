@@ -2,7 +2,7 @@
 charts.py - interactive line charts for the Streamlit app.
 
 Plotly.js in an HTML component, so the hover behaviour can be customised:
-  - mouse wheel zooms, drag pans (box zoom available in the toolbar), double-click resets
+  - the mouse wheel scrolls the page; Shift + wheel zooms; drag pans; double-click resets
   - Shift + drag stretches the axes: right/left zooms time in/out, up/down zooms height in/out
   - while hovering: a dotted vertical line at the date, one dot per line in the line's colour,
     and a value box fixed at the bottom right of the plot area
@@ -115,7 +115,7 @@ if (touch) {
   layout.xaxis.fixedrange = true;      // all movement is handled by the touch code below
   layout.yaxis.fixedrange = true;
 }
-const config = {scrollZoom: !touch, displaylogo: false, responsive: true,
+const config = {scrollZoom: false, displaylogo: false, responsive: true,     // Shift + wheel zooms (below)
                 modeBarButtonsToRemove: ["select2d", "lasso2d"]};
 if (touch || narrow) config.displayModeBar = false;
 
@@ -282,6 +282,29 @@ Plotly.newPlot(div, traces, layout, config).then(() => {
     drag = null;
     wrap.style.cursor = "";
   });
+
+  // Mouse wheel: scrolls the page as usual; with Shift held it zooms the chart around the pointer.
+  let wheelFrame = null, wheelPending = null;
+  wrap.addEventListener("wheel", e => {
+    if (!e.shiftKey || touch) return;                       // no Shift: let the page scroll
+    const fl = div._fullLayout, xa = fl.xaxis, ya = fl.yaxis;
+    const rect = div.getBoundingClientRect();
+    const px = e.clientX - rect.left - xa._offset, py = e.clientY - rect.top - ya._offset;
+    if (px < 0 || px > xa._length || py < 0 || py > ya._length) return;
+    e.preventDefault();
+    const delta = e.deltaY || e.deltaX;                     // Shift turns the wheel sideways in some browsers
+    const f = Math.exp(Math.max(-0.5, Math.min(0.5, delta * 0.002)));   // wheel down = zoom out
+    const base = wheelPending || {x: xa.range.map(v => xa.r2l(v)), y: ya.range.map(v => ya.r2l(v))};
+    const ax = xa.p2l(px), ay = ya.p2l(py);
+    wheelPending = {x: base.x.map(v => ax + (v - ax) * f), y: base.y.map(v => ay + (v - ay) * f)};
+    if (wheelFrame) return;
+    wheelFrame = requestAnimationFrame(() => {
+      const w = wheelPending;
+      wheelFrame = null; wheelPending = null;
+      Plotly.relayout(div, {"xaxis.range": w.x.map(v => xa.l2r(v)), "yaxis.range": w.y});
+      hide();
+    });
+  }, {passive: false});
 
   // ---- Touch screens ------------------------------------------------------------------
   // One finger sideways moves the chart in time; one finger up/down scrolls the page as usual.

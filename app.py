@@ -136,8 +136,8 @@ def header(title, subtitle):
 
 def chart_help():
     st.markdown(
-        '<p class="muted chart-help">Scroll to zoom, double-click to reset. '
-        'Shift + drag: right/left zooms in/out on time, up/down on height.</p>', unsafe_allow_html=True)
+        '<p class="muted chart-help">Shift + Scroll to zoom and Shift + drag: right/left zooms in/out on time, '
+        'up/down on height. Double-click to reset.</p>', unsafe_allow_html=True)
 
 
 PCT_ROWS = {"Annualised mean return", "CAGR", "Annualised volatility", "Alpha vs 70/30 (annualised)",
