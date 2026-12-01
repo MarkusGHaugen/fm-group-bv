@@ -44,6 +44,8 @@ h1, h2, h3 { font-family: 'Source Serif 4', Georgia, serif !important; font-weig
   .st-key-kpis [data-testid="stMetric"] { padding: 0.7rem 0.75rem !important; }
   .st-key-kpis [data-testid="stMetricValue"] { font-size: 1.45rem !important; }
   .st-key-kpis [data-testid="stMetricLabel"] p { font-size: 0.8rem !important; }
+  .st-key-kpis [data-testid="stMetricLabel"], .st-key-kpis [data-testid="stMetricLabel"] * {
+      white-space: normal !important; overflow: visible !important; text-overflow: clip !important; }
   .st-key-kpis [data-testid="stMetricDelta"] { font-size: 0.72rem !important; }
   .st-key-go-deeper [data-testid="stVerticalBlock"] { align-items: center !important; }
   .st-key-go-deeper [data-testid="stElementContainer"] { align-self: center !important; }
@@ -183,8 +185,7 @@ def checklist(checks):
     """Model checks that tick themselves off as they scroll into view (a red cross if a check fails)."""
     import html as _html
     rows = "".join(
-        f'<li class="mc-row" data-ok="{int(bool(ok))}"><span class="mc-icon"><svg viewBox="0 0 24 24">'
-        f'<path class="mc-mark" d="{"M6 12.5l4 4 8-9" if ok else "M7 7l10 10M17 7L7 17"}"/></svg></span>'
+        f'<li class="mc-row" data-ok="{int(bool(ok))}"><span class="mc-icon"></span>'
         f'<span class="mc-text">{_html.escape(name)}</span></li>' for name, ok in checks.items())
     st.html(f"""
 <style>
@@ -194,11 +195,14 @@ def checklist(checks):
 .mc-icon {{ flex: 0 0 26px; width: 26px; height: 26px; border-radius: 50%; border: 2px solid rgba(27,42,65,0.25);
             box-sizing: border-box; display: flex; align-items: center; justify-content: center;
             transition: background 0.35s ease, border-color 0.35s ease; }}
-.mc-icon svg {{ width: 16px; height: 16px; }}
-.mc-mark {{ fill: none; stroke: #fff; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round;
-            stroke-dasharray: 30; stroke-dashoffset: 30; transition: stroke-dashoffset 0.45s ease 0.15s; }}
+.mc-icon::after {{ content: ""; transition: transform 0.35s cubic-bezier(.3,1.6,.5,1) 0.15s; }}
+.mc-row[data-ok="1"] .mc-icon::after {{ width: 6px; height: 11px; margin-top: -3px; border: solid #fff;
+            border-width: 0 2.5px 2.5px 0; transform: rotate(45deg) scale(0); }}
+.mc-row[data-ok="0"] .mc-icon::after {{ content: "\\2715"; color: #fff; font-size: 13px; font-weight: 700;
+            transform: scale(0); }}
 .mc-row.done .mc-text {{ opacity: 1; }}
-.mc-row.done .mc-mark {{ stroke-dashoffset: 0; }}
+.mc-row.done[data-ok="1"] .mc-icon::after {{ transform: rotate(45deg) scale(1); }}
+.mc-row.done[data-ok="0"] .mc-icon::after {{ transform: scale(1); }}
 .mc-row.done[data-ok="1"] .mc-icon {{ background: #2F6F5E; border-color: #2F6F5E; }}
 .mc-row.done[data-ok="0"] .mc-icon {{ background: #B4533C; border-color: #B4533C; }}
 </style>
