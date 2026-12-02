@@ -48,6 +48,7 @@ importlib.reload(s)          # pick up edits to strategy.py when re-running
 pd.options.display.float_format = "{:.4f}".format
 import matplotlib.dates as mdates
 from matplotlib.patches import Patch
+from matplotlib.lines import Line2D
 
 # ---- One figure style for the prospectus, with the same colours as the app -------------------
 COLORS = {"Strategy": "#2F6F5E", "Signal off": "#7FA99B", "70/30 SPY/AGG": "#1B2A41", "SPY": "#C08A3E"}
@@ -71,9 +72,22 @@ def house_style():
         "lines.solid_capstyle": "round"})
 
 def shade_defensive(ax, signal):
+    \"\"\"One grey band per run of consecutive defensive years (no seams between years).\"\"\"
+    start = None
     for d, reg in signal["regime"].items():
-        if reg == "defensive":
-            ax.axvspan(d, d + pd.DateOffset(years=1), color=SHADE, alpha=0.06, lw=0)
+        if reg == "defensive" and start is None:
+            start = d
+        elif reg != "defensive" and start is not None:
+            ax.axvspan(start, d, color=SHADE, alpha=0.05, lw=0); start = None
+    if start is not None:
+        ax.axvspan(start, signal.index[-1] + pd.DateOffset(years=1), color=SHADE, alpha=0.05, lw=0)
+
+LINE_WIDTH = {"Strategy": 0.9, "Signal off": 0.65, "70/30 SPY/AGG": 0.6, "SPY": 0.6}   # thin: daily data
+DASH = (0, (3, 1.5))
+
+def line_key(c):
+    \"\"\"A thick legend sample, so the colours read well even though the plotted lines are thin.\"\"\"
+    return Line2D([], [], color=COLORS[c], lw=2, ls=DASH if c == "Signal off" else "-")
 
 def legend_top(ax, handles, labels, ncol=5):
     \"\"\"Legend in one row between the title and the plot, so it never covers the data.\"\"\"
@@ -81,9 +95,9 @@ def legend_top(ax, handles, labels, ncol=5):
               handlelength=2.2, columnspacing=1.4)
 
 def plot_lines(ax, df):
-    for c in df.columns:
-        ax.plot(df.index, df[c], color=COLORS[c], lw=1.5 if c == "Strategy" else 1.0,
-                ls=(0, (4, 2)) if c == "Signal off" else "-", label=c, zorder=3 if c == "Strategy" else 2)
+    for z, c in enumerate(df.columns):
+        ax.plot(df.index, df[c], color=COLORS[c], lw=LINE_WIDTH[c], ls=DASH if c == "Signal off" else "-",
+                label=c, zorder=2 + z)
 
 def year_axis(ax, step=4):
     ax.xaxis.set_major_locator(mdates.YearLocator(step))
@@ -219,8 +233,7 @@ ax.set_ylim(0, wealth.max().max() * 1.05); ax.set_xlim(wealth.index[0], wealth.i
 ax.set_ylabel("Value of 1 USD invested (start = 1)")
 year_axis(ax)
 end_labels(ax, wealth.iloc[-1], lambda v: f"{v:.2f}", min_gap=wealth.max().max() * 0.045)
-h, l = ax.get_legend_handles_labels(); h, l = h[::-1], l[::-1]
-legend_top(ax, h + [Patch(color=SHADE, alpha=0.12)], l + ["Defensive years"])
+legend_top(ax, [line_key(c) for c in ORDER] + [Patch(color=SHADE, alpha=0.12)], ORDER + ["Defensive years"])
 ax.set_title(f"Growth of 1 USD, {wealth.index[1]:%b %Y} – {wealth.index[-1]:%b %Y}")
 fig.savefig("fig1_cumulative.png")
 plt.show()
@@ -229,13 +242,14 @@ dd = s.drawdown(rets)
 house_style()
 fig, ax = plt.subplots(figsize=FIGSIZE)
 shade_defensive(ax, signal)
-plot_lines(ax, dd[ORDER[::-1]])
+ax.fill_between(dd.index, dd["SPY"], 0, color=COLORS["SPY"], alpha=0.28, lw=0, zorder=2)   # SPY as an area
+plot_lines(ax, dd[["70/30 SPY/AGG", "Signal off", "Strategy"]])
 ax.yaxis.set_major_formatter(pct_axis); ax.set_xlim(dd.index[0], dd.index[-1])
 ax.set_ylabel("Fall from previous peak")
 year_axis(ax)
 end_labels(ax, dd.min(), lambda v: f"max {v:.0%}", min_gap=0.035)
-h, l = ax.get_legend_handles_labels(); h, l = h[::-1], l[::-1]
-legend_top(ax, h + [Patch(color=SHADE, alpha=0.12)], l + ["Defensive years"])
+legend_top(ax, [line_key(c) for c in ORDER[:3]] + [Patch(color=COLORS["SPY"], alpha=0.35),
+           Patch(color=SHADE, alpha=0.12)], ORDER + ["Defensive years"])
 ax.set_title("Drawdown: fall from the previous peak")
 fig.savefig("fig3_drawdown.png")
 plt.show()"""))
