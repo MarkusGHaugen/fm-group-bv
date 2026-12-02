@@ -10,7 +10,8 @@ C.append(md("""# 2270 Financial Modeling - Group Assignment
 ## Growth + Value Multi-Asset Portfolio with a Valuation Signal
 
 **Moodle group:** BV
-**Members:** TODO - name (student number), ...
+**Members:** Victoria Charlotte Nest (81292), Moritz Zwilling (77921), Sophia Antonia Schmied (81229),
+Magnus Langekjend Monstad (78628), Fredrik Emil Stang Rydin (78032), Markus Gardson Haugen (78777)
 
 **Streamlit app:** https://fm-group-bv.streamlit.app
 **GitHub repository:** https://github.com/MarkusGHaugen/fm-group-bv
