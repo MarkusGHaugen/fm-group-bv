@@ -19,14 +19,23 @@ C.append(md("""# 2270 Financial Modeling - Group Assignment
 No files need uploading: data is downloaded through the Yahoo Finance (`yfinance`) and FRED APIs,
 and the cell below writes `strategy.py`, the module that holds all calculations.
 The same `strategy.py` powers the Streamlit app, so app and notebook give identical numbers.
-Figures are also saved as 300-dpi PNG files (folder icon on the left in Colab) for the prospectus.
+Figures are saved as 300-dpi PNG files and tables as CSV/Excel; the last cell zips them for download.
 
 **Sample:** 3 Jan 2005 – 31 Dec 2025, daily data (set in `START` / `END`).
 
-**Generative-AI disclosure:** TODO - tools used, purpose, and how outputs were checked."""))
+**Generative-AI disclosure.** *Tools:* Claude (Anthropic). *Purpose:* writing and debugging the Python code
+in this notebook and `strategy.py`, building and deploying the optional Streamlit app, explaining methods, and
+help with wording. AI was also used in discussions that led to three design choices: IWF instead of QQQ as the
+growth ETF, the rolling 20-year top-quartile threshold for the signal, and the 90-day publication lag; the group
+made and justifies these decisions. *How outputs were checked:* every performance measure is recomputed with the
+independent `quantstats` package (section 5); alpha and beta match an OLS regression; eight automatic model
+checks must pass (section 5); the app imports this exact `strategy.py`, and its default results were compared
+with this notebook; group members reviewed the code and the results."""))
 
 C.append(md("## 0. Setup"))
-C.append(code("!pip -q install yfinance quantstats"))
+C.append(code("""# Pinned versions so the notebook downloads and computes the same way every time
+# (yfinance matches the app's requirements.txt; pandas/numpy are Colab's own).
+!pip -q install yfinance==1.8.0 quantstats==0.0.86"""))
 C.append(code("%%writefile strategy.py\n" + src))
 C.append(code("""import importlib
 import numpy as np
@@ -45,6 +54,9 @@ def shade_defensive(ax, signal):
         if reg == "defensive":
             ax.axvspan(d, d + pd.DateOffset(years=1), color="grey", alpha=0.12, lw=0)
 
+import sys, yfinance, quantstats
+print("Python", sys.version.split()[0], "| pandas", pd.__version__, "| numpy", np.__version__,
+      "| yfinance", yfinance.__version__, "| quantstats", quantstats.__version__)
 print("Sample:", s.START, "to", s.END)
 print("Base weights:     ", s.WEIGHTS_BASE)
 print("Defensive weights:", s.WEIGHTS_DEFENSIVE)
@@ -54,8 +66,11 @@ print("Signal: defensive if Buffett Indicator >", s.THRESHOLD_PCTL, "percentile 
 
 C.append(md("""## 1. Data
 Daily adjusted close prices (total return: dividends and splits included; ETF expense ratios are already
-reflected in the prices) from Yahoo Finance. Risk-free rate: 3-month T-bill (FRED `DTB3`), converted
-to a daily rate; on bond-market holidays when stocks trade (e.g. Columbus Day) the previous rate is used.
+reflected in the prices) from Yahoo Finance. Returns are computed without filling in missing prices; a missing
+price stops the run, and a check confirms that no trading day is dropped.
+Risk-free rate: 3-month T-bill (FRED `DTB3`). DTB3 is quoted on a discount basis, so it is first converted to an
+effective annual yield, `(1 / (1 - d × 91/360))^(365/91) - 1`, and then to a daily rate over 252 trading days;
+on bond-market holidays when stocks trade (e.g. Columbus Day) the previous rate is used.
 Buffett Indicator: market value of nonfinancial corporate equities (FRED `NCBEILQ027S`) / GDP (FRED `GDP`)."""))
 C.append(code("""prices, returns, rf, bi = s.load_all()
 
@@ -143,6 +158,7 @@ shade_defensive(ax, signal)
 ax.axhline(1, color="black", lw=0.5)
 ax.set_title("Figure 1 - Growth of 1 USD (shaded: defensive regime)")
 ax.set_ylabel("Cumulative value (start = 1)")
+print("Start values:", wealth.iloc[0].to_dict(), "on", wealth.index[0].date(), "(before the initial purchase)")
 ax.legend()
 fig.savefig("fig1_cumulative.png")
 plt.show()
@@ -193,6 +209,16 @@ Return and maximum drawdown inside the main crises of the sample. Peak and troug
 (financial crisis 9 Oct 2007 – 9 Mar 2009, COVID-19 crash 19 Feb – 23 Mar 2020); calendar years are shown as well."""))
 C.append(code("""crisis = s.crisis_table(rets)
 crisis"""))
+C.append(code("""ret_rows = crisis.xs("Return", level=1)
+fig, ax = plt.subplots(figsize=(10, 4))
+ret_rows.plot.bar(ax=ax, color=[COLORS[c] for c in ret_rows.columns], width=0.8)
+ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:.0%}"))
+ax.axhline(0, color="black", lw=0.5)
+ax.set_title("Figure 4 - Return in stress periods")
+ax.set_xlabel(""); ax.tick_params(axis="x", rotation=15)
+ax.legend(fontsize=8)
+fig.savefig("fig4_stress_periods.png")
+plt.show()"""))
 
 C.append(md("""## 7. Sensitivity (robustness of the conclusions)
 How do results change with the look-back window, the threshold percentile and transaction costs? These are robustness
@@ -213,20 +239,23 @@ for window in [10, 20, 30]:
 r_, sig_, det_ = s.run_all(returns, bi, use_signal=False, return_details=True)    # always base weights
 rows.append({"window (years)": "-", "threshold pctl": "no signal", **summary_row(r_, sig_, det_)})
 print("Window and threshold (10 bps costs)")
-pd.DataFrame(rows)"""))
+sens_window = pd.DataFrame(rows)
+sens_window"""))
 C.append(code("""rows = []
 for pctl in [0.65, 0.70, 0.75, 0.80, 0.85]:
     r_, sig_, det_ = s.run_all(returns, bi, pctl=pctl, return_details=True)
     rows.append({"threshold pctl": pctl, **summary_row(r_, sig_, det_)})
 print("Threshold percentile (20-year window, 10 bps costs)")
-pd.DataFrame(rows)"""))
+sens_threshold = pd.DataFrame(rows)
+sens_threshold"""))
 C.append(code("""rows = []
 for bps in [0, 5, 10, 20, 30]:
     r_, sig_, det_ = s.run_all(returns, bi, tc=bps / 10_000, return_details=True)
     m70 = s.performance(r_["70/30 SPY/AGG"], r_["70/30 SPY/AGG"], rf, detail=det_["70/30 SPY/AGG"])
     rows.append({"cost (bps)": bps, **summary_row(r_, sig_, det_), "benchmark CAGR": m70["CAGR"]})
 print("Transaction costs (applied to strategy and 70/30 benchmark)")
-pd.DataFrame(rows)"""))
+sens_costs = pd.DataFrame(rows)
+sens_costs"""))
 
 C.append(md("""## 8. Optional app
 **Streamlit app:** https://fm-group-bv.streamlit.app
@@ -234,6 +263,33 @@ C.append(md("""## 8. Optional app
 
 The app imports this exact `strategy.py`. Users can change the threshold percentile, look-back window,
 transaction costs and sample period, or switch the signal off, and see performance against the benchmarks."""))
+
+C.append(md("""## 9. Export for the prospectus
+All figures (300-dpi PNG) and tables (CSV, plus one Excel file with a sheet per table) go into the folder
+`prospectus_exports` and are zipped. In Colab the zip downloads automatically; otherwise use the folder icon."""))
+C.append(code("""import os, glob, shutil
+out = "prospectus_exports"
+os.makedirs(out, exist_ok=True)
+tables = {
+    "performance": perf, "year_by_year": annual, "signal_by_year": signal_table,
+    "stress_periods": crisis, "model_checks": checks.to_frame(),
+    "sensitivity_window_threshold": sens_window, "sensitivity_threshold": sens_threshold,
+    "sensitivity_costs": sens_costs, "growth_of_1": wealth,
+}
+for name, t in tables.items():
+    t.to_csv(f"{out}/{name}.csv")
+with pd.ExcelWriter(f"{out}/tables.xlsx") as xl:
+    for name, t in tables.items():
+        t.to_excel(xl, sheet_name=name[:31])
+for png in glob.glob("fig*.png"):
+    shutil.copy(png, out)
+shutil.make_archive(out, "zip", out)
+print(sorted(os.listdir(out)))
+try:
+    from google.colab import files
+    files.download(out + ".zip")
+except ImportError:
+    print("Not in Colab: the files are in", os.path.abspath(out))"""))
 
 nb.cells = C
 nb.metadata = {"kernelspec": {"name": "python3", "display_name": "Python 3"},

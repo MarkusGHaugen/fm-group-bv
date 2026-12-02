@@ -114,14 +114,18 @@ def get_fred(series_id, start="1940-01-01", end=END):
 
 
 def get_rf_daily(index, start=START, end=END):
-    """DTB3 (% p.a.) -> daily rate on the trading-day index.
+    """DTB3 (% p.a., discount basis) -> effective daily rate on the trading-day index.
 
     - The return on day t is earned from the close of t-1 to the close of t, so it uses the
       T-bill rate KNOWN at the close of t-1 (shift by one observation, no look-ahead).
     - FRED lists bond-market holidays (e.g. Columbus Day, Veterans Day) as missing while stocks
       trade; those days take the previous rate (combine both date indexes, then forward-fill).
     """
-    y = get_fred(FRED_RF, start=pd.Timestamp(start) - pd.Timedelta(days=30), end=end) / 100
+    d = get_fred(FRED_RF, start=pd.Timestamp(start) - pd.Timedelta(days=30), end=end) / 100
+    # DTB3 is quoted on a DISCOUNT basis: price of a 91-day bill = 1 - d x 91/360.
+    # Effective annual yield = (1 / price) ^ (365/91) - 1, then spread over 252 trading days.
+    price = 1 - d * 91 / 360
+    y = (1 / price) ** (365 / 91) - 1
     rf = (1 + y) ** (1 / TRADING_DAYS) - 1
     rf = rf.reindex(rf.index.union(index)).ffill().shift(1).reindex(index)
     assert not rf.isna().any(), "missing risk-free rate after forward-fill"
@@ -142,9 +146,12 @@ def load_all(start=START, end=END):
     """Everything the notebook and app need, in one call."""
     tickers = sorted(set(TICKERS) | set(BENCH_TICKERS))
     prices = get_prices(tickers, start, end)
-    returns = prices.pct_change()                    # simple daily returns
+    # A missing price must stop the run, never be filled in silently.
+    assert not prices.isna().any().any(), "missing prices - check tickers and dates"
+    returns = prices.pct_change(fill_method=None)    # simple daily returns, no forward-filling
     returns.iloc[0] = 0.0                            # START: day of the initial purchase
-    assert not returns.isna().any().any(), "missing prices - check tickers and dates"
+    assert not returns.isna().any().any(), "missing returns - check tickers and dates"
+    assert len(returns) == len(prices), "a trading day was dropped"
     rf = get_rf_daily(prices.index, start, end)
     bi = get_buffett_indicator()
     return prices, returns, rf, bi
@@ -273,8 +280,13 @@ def run_all(returns, bi, pctl=THRESHOLD_PCTL, lag_days=PUB_LAG_DAYS, tc=TC,
 # 5. PERFORMANCE MEASURES
 # =============================================================================
 def cumulative(rets):
-    """Growth of 1 (all series start at 1 on the day of the initial purchase)."""
-    return (1 + rets).cumprod()
+    """Growth of 1. Every series starts at exactly 1 on the trading day BEFORE the first return
+    (the money before the initial purchase); the cost of that purchase shows in the first return."""
+    wealth = (1 + rets).cumprod()
+    start = rets.index[0] - pd.offsets.BDay(1)
+    first = pd.DataFrame([[1.0] * wealth.shape[1]], index=[start], columns=wealth.columns) \
+        if isinstance(wealth, pd.DataFrame) else pd.Series([1.0], index=[start], name=wealth.name)
+    return pd.concat([first, wealth])
 
 
 def drawdown(rets):
@@ -315,7 +327,7 @@ def performance(port, bench, rf, market=None, periods=TRADING_DAYS, detail=None)
 
     alpha_b, beta_b, t_b = ols_alpha_beta(ex_p, ex_b)
     alpha_m, beta_m, t_m = ols_alpha_beta(ex_p, ex_m)
-    wealth = (1 + df["p"]).cumprod()
+    wealth = cumulative(df["p"])                      # starts at 1, so the first-day cost counts
     years = len(df) / periods
 
     same = active.std() < 1e-12                       # portfolio vs itself
@@ -418,6 +430,9 @@ def integrity_checks(rets, signal, details, rf, tc=TC):
             bool(rf.reindex(rets.index).notna().all()),
         "Each January decision uses only data published before that date":
             bool((published.values < published.index.values).all()),
-        "Every portfolio starts at 1 on the same day":
-            bool(np.allclose(cumulative(rets).iloc[0], (1 + rets.iloc[0]))),
+        "Every portfolio starts at exactly 1 on the same day":
+            bool(np.allclose(cumulative(rets).iloc[0], 1.0)),
+        "Returns on every trading day, none filled in or dropped":
+            bool(rets.notna().all().all()
+                 and len(pd.concat([rets, rf.reindex(rets.index)], axis=1).dropna()) == len(rets)),
     }
