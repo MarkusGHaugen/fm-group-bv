@@ -46,14 +46,61 @@ import strategy as s
 importlib.reload(s)          # pick up edits to strategy.py when re-running
 
 pd.options.display.float_format = "{:.4f}".format
-plt.rcParams.update({"figure.dpi": 110, "savefig.dpi": 300, "savefig.bbox": "tight"})
-COLORS = {"Strategy": "#1f77b4", "Signal off": "#2ca02c", "70/30 SPY/AGG": "#ff7f0e", "SPY": "#7f7f7f"}
-STYLE = {"Signal off": "--"}
+import matplotlib.dates as mdates
+from matplotlib.patches import Patch
+
+# ---- One figure style for the prospectus, with the same colours as the app -------------------
+COLORS = {"Strategy": "#2F6F5E", "Signal off": "#7FA99B", "70/30 SPY/AGG": "#1B2A41", "SPY": "#C08A3E"}
+ETF_COLORS = {"VTI": "#1B2A41", "IWF": "#2F6F5E", "IWD": "#C08A3E", "EEM": "#B4533C",
+              "AGG": "#6A7FA8", "GLD": "#8E7CC3"}
+INK, MUTED, GRID, SHADE = "#1B2A41", "#5B6270", "#E6E6E6", "#1B2A41"
+ORDER = ["Strategy", "Signal off", "70/30 SPY/AGG", "SPY"]     # legend order
+FIGSIZE = (7.2, 3.5)                                              # fits the text width of an A4 page
+
+def house_style():
+    \"\"\"Reset matplotlib (quantstats changes the defaults when imported) and apply the prospectus style.\"\"\"
+    plt.style.use("default")
+    plt.rcParams.update({
+        "figure.dpi": 110, "savefig.dpi": 300, "savefig.bbox": "tight", "figure.facecolor": "white",
+        "font.family": "DejaVu Sans", "font.size": 8.5, "text.color": INK,
+        "axes.titlesize": 10.5, "axes.titleweight": "bold", "axes.titlelocation": "left", "axes.titlepad": 22,
+        "axes.spines.top": False, "axes.spines.right": False, "axes.edgecolor": "#9AA0A8", "axes.linewidth": 0.6,
+        "axes.grid": True, "axes.grid.axis": "y", "grid.color": GRID, "grid.linewidth": 0.6, "axes.axisbelow": True,
+        "axes.labelcolor": MUTED, "axes.labelsize": 8.5, "xtick.color": MUTED, "ytick.color": MUTED,
+        "xtick.major.size": 3, "ytick.major.size": 0, "legend.frameon": False, "legend.fontsize": 8,
+        "lines.solid_capstyle": "round"})
 
 def shade_defensive(ax, signal):
     for d, reg in signal["regime"].items():
         if reg == "defensive":
-            ax.axvspan(d, d + pd.DateOffset(years=1), color="grey", alpha=0.12, lw=0)
+            ax.axvspan(d, d + pd.DateOffset(years=1), color=SHADE, alpha=0.06, lw=0)
+
+def legend_top(ax, handles, labels, ncol=5):
+    \"\"\"Legend in one row between the title and the plot, so it never covers the data.\"\"\"
+    ax.legend(handles, labels, ncol=ncol, loc="lower left", bbox_to_anchor=(0, 1.0), borderaxespad=0.3,
+              handlelength=2.2, columnspacing=1.4)
+
+def plot_lines(ax, df):
+    for c in df.columns:
+        ax.plot(df.index, df[c], color=COLORS[c], lw=1.5 if c == "Strategy" else 1.0,
+                ls=(0, (4, 2)) if c == "Signal off" else "-", label=c, zorder=3 if c == "Strategy" else 2)
+
+def year_axis(ax, step=4):
+    ax.xaxis.set_major_locator(mdates.YearLocator(step))
+    ax.xaxis.set_major_formatter(mdates.DateFormatter("%Y"))
+
+def end_labels(ax, last, fmt, min_gap):
+    \"\"\"Write each series' last value at the right end of its line, spaced so labels never overlap.\"\"\"
+    items = sorted(last.items(), key=lambda kv: kv[1])
+    ys, prev = [], -np.inf
+    for _, v in items:
+        prev = max(v, prev + min_gap); ys.append(prev)
+    for (c, v), y in zip(items, ys):
+        ax.annotate(fmt(v), xy=(1, y), xycoords=("axes fraction", "data"), xytext=(4, 0),
+                    textcoords="offset points", va="center", fontsize=8, color=COLORS[c], fontweight="bold")
+
+pct_axis = plt.FuncFormatter(lambda v, _: f"{v:.0%}")
+house_style()
 
 import sys, yfinance, quantstats
 print("Python", sys.version.split()[0], "| pandas", pd.__version__, "| numpy", np.__version__,
@@ -119,20 +166,23 @@ signal_table = signal.copy()
 signal_table["turnover"] = turnover.reindex(signal.index).values      # first row = initial purchase
 print(signal["regime"].value_counts().to_string())
 signal_table"""))
-C.append(code("""hist = s.indicator_history(bi).loc["1995":]
-fig, ax = plt.subplots(figsize=(10, 4.5))
-ax.plot(hist.index, hist["Buffett Indicator"], color="#1f77b4", lw=1.6, label="Buffett Indicator (as published)")
-ax.step(hist.index, hist["Threshold"], where="post", color="#d62728", lw=1.3, ls="--",
-        label=f"Threshold: {s.THRESHOLD_PCTL*100:.0f}th percentile of last {s.WINDOW_YEARS} years")
-mark = {"defensive": ("v", "#d62728"), "base": ("^", "#2ca02c")}
-for reg, (m, c) in mark.items():
-    sel = signal[signal["regime"] == reg]
-    ax.scatter(sel.index, sel["buffett_indicator"], marker=m, color=c, s=45, zorder=3,
-               label=f"January decision: {reg}")
+C.append(code("""house_style()
+hist = s.indicator_history(bi).loc["1995":]
+fig, ax = plt.subplots(figsize=FIGSIZE)
 shade_defensive(ax, signal)
-ax.set_title("Figure 2 - Valuation signal: Buffett Indicator vs rolling threshold")
+ax.plot(hist.index, hist["Buffett Indicator"], color=INK, lw=1.4, label="Buffett Indicator (as published)")
+ax.step(hist.index, hist["Threshold"], where="post", color="#B4533C", lw=1.2, ls=(0, (4, 2)),
+        label=f"Threshold: {s.THRESHOLD_PCTL*100:.0f}th percentile of last {s.WINDOW_YEARS} years")
+for reg, (m, c) in {"defensive": ("v", "#B4533C"), "base": ("^", "#2F6F5E")}.items():
+    sel = signal[signal["regime"] == reg]
+    ax.scatter(sel.index, sel["buffett_indicator"], marker=m, color=c, s=28, zorder=4,
+               edgecolor="white", linewidth=0.6, label=f"January decision: {reg}")
+ax.set_title("Valuation signal: Buffett Indicator vs rolling threshold")
 ax.set_ylabel("Corporate equities / GDP (%)")
-ax.legend(loc="upper left", fontsize=8)
+year_axis(ax)
+h, l = ax.get_legend_handles_labels()
+legend_top(ax, h + [Patch(color=SHADE, alpha=0.12)], l + ["Defensive years"], ncol=3)
+ax.set_title("Valuation signal: Buffett Indicator vs rolling threshold", pad=34)
 fig.savefig("fig2_valuation_signal.png")
 plt.show()"""))
 
@@ -143,34 +193,50 @@ print("Initial purchase turnover:", round(detail["turnover"].iloc[0], 3))
 print("Ongoing turnover (sum of annual rebalances):", round(detail["turnover"].iloc[1:].sum(), 3))
 print(f'Total transaction costs: {detail["cost"].sum():.4%} of portfolio value')
 
-fig, ax = plt.subplots(figsize=(10, 4))
-weights_held.plot.area(ax=ax, linewidth=0)
-ax.set_title("Portfolio weights held (annual rebalancing, drift in between)")
-ax.set_ylim(0, 1); ax.legend(loc="upper left", ncol=6, fontsize=8)
+house_style()
+fig, ax = plt.subplots(figsize=FIGSIZE)
+ax.stackplot(weights_held.index, *[weights_held[c] for c in weights_held.columns],
+             colors=[ETF_COLORS[c] for c in weights_held.columns], labels=weights_held.columns, lw=0, alpha=0.92)
+ax.set_ylim(0, 1); ax.set_xlim(weights_held.index[0], weights_held.index[-1])
+ax.yaxis.set_major_formatter(pct_axis); ax.grid(False)
+year_axis(ax)
+h, l = ax.get_legend_handles_labels()
+legend_top(ax, h, l, ncol=6)
+ax.set_title("Portfolio weights held (rebalanced each January, drifting in between)")
 fig.savefig("fig_weights.png")
 plt.show()"""))
 
 C.append(md("## 4. Cumulative performance vs benchmarks"))
 C.append(code("""wealth = s.cumulative(rets)
-fig, ax = plt.subplots(figsize=(10, 5))
-for c in wealth.columns:
-    ax.plot(wealth.index, wealth[c], label=c, color=COLORS[c], lw=1.4, ls=STYLE.get(c, "-"))
-shade_defensive(ax, signal)
-ax.axhline(1, color="black", lw=0.5)
-ax.set_title("Figure 1 - Growth of 1 USD (shaded: defensive regime)")
-ax.set_ylabel("Cumulative value (start = 1)")
 print("Start values:", wealth.iloc[0].to_dict(), "on", wealth.index[0].date(), "(before the initial purchase)")
-ax.legend()
+
+house_style()
+fig, ax = plt.subplots(figsize=FIGSIZE)
+shade_defensive(ax, signal)
+plot_lines(ax, wealth[ORDER[::-1]])                     # strategy drawn last, on top
+ax.axhline(1, color="#9AA0A8", lw=0.6)
+ax.set_ylim(0, wealth.max().max() * 1.05); ax.set_xlim(wealth.index[0], wealth.index[-1])
+ax.set_ylabel("Value of 1 USD invested (start = 1)")
+year_axis(ax)
+end_labels(ax, wealth.iloc[-1], lambda v: f"{v:.2f}", min_gap=wealth.max().max() * 0.045)
+h, l = ax.get_legend_handles_labels(); h, l = h[::-1], l[::-1]
+legend_top(ax, h + [Patch(color=SHADE, alpha=0.12)], l + ["Defensive years"])
+ax.set_title(f"Growth of 1 USD, {wealth.index[1]:%b %Y} – {wealth.index[-1]:%b %Y}")
 fig.savefig("fig1_cumulative.png")
 plt.show()
 
 dd = s.drawdown(rets)
-fig, ax = plt.subplots(figsize=(10, 3.5))
-for c in dd.columns:
-    ax.plot(dd.index, dd[c], label=c, color=COLORS[c], lw=1.1, ls=STYLE.get(c, "-"))
-ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:.0%}"))
-ax.set_title("Figure 3 - Drawdown from previous peak")
-ax.legend(loc="lower left")
+house_style()
+fig, ax = plt.subplots(figsize=FIGSIZE)
+shade_defensive(ax, signal)
+plot_lines(ax, dd[ORDER[::-1]])
+ax.yaxis.set_major_formatter(pct_axis); ax.set_xlim(dd.index[0], dd.index[-1])
+ax.set_ylabel("Fall from previous peak")
+year_axis(ax)
+end_labels(ax, dd.min(), lambda v: f"max {v:.0%}", min_gap=0.035)
+h, l = ax.get_legend_handles_labels(); h, l = h[::-1], l[::-1]
+legend_top(ax, h + [Patch(color=SHADE, alpha=0.12)], l + ["Defensive years"])
+ax.set_title("Drawdown: fall from the previous peak")
 fig.savefig("fig3_drawdown.png")
 plt.show()"""))
 
@@ -210,14 +276,26 @@ Return and maximum drawdown inside the main crises of the sample. Peak and troug
 (financial crisis 9 Oct 2007 – 9 Mar 2009, COVID-19 crash 19 Feb – 23 Mar 2020); calendar years are shown as well."""))
 C.append(code("""crisis = s.crisis_table(rets)
 crisis"""))
-C.append(code("""ret_rows = crisis.xs("Return", level=1)
-fig, ax = plt.subplots(figsize=(10, 4))
-ret_rows.plot.bar(ax=ax, color=[COLORS[c] for c in ret_rows.columns], width=0.8)
-ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:.0%}"))
-ax.axhline(0, color="black", lw=0.5)
-ax.set_title("Figure 4 - Return in stress periods")
-ax.set_xlabel(""); ax.tick_params(axis="x", rotation=15)
-ax.legend(fontsize=8)
+C.append(code("""house_style()
+short = {"Global financial crisis (9 Oct 2007 - 9 Mar 2009)": "Financial crisis\\n9 Oct 2007 – 9 Mar 2009",
+         "Calendar year 2008": "Calendar year\\n2008",
+         "COVID-19 crash (19 Feb - 23 Mar 2020)": "COVID-19 crash\\n19 Feb – 23 Mar 2020",
+         "Calendar year 2020": "Calendar year\\n2020", "Inflation / rate shock (2022)": "Inflation and\\nrate shock, 2022"}
+ret_rows = crisis.xs("Return", level=1)[ORDER]
+x, bw = np.arange(len(ret_rows)), 0.2
+fig, ax = plt.subplots(figsize=FIGSIZE)
+for k, c in enumerate(ORDER):
+    bars = ax.bar(x + (k - 1.5) * bw, ret_rows[c], bw * 0.9, color=COLORS[c], label=c, zorder=2)
+    if c == "Strategy":
+        for xi, v in zip(x, ret_rows[c]):
+            ax.annotate(f"{v:.0%}", (xi - 1.5 * bw, v), xytext=(0, -9 if v < 0 else 3), textcoords="offset points",
+                        ha="center", fontsize=7.5, fontweight="bold", color=COLORS[c])
+ax.axhline(0, color="#9AA0A8", lw=0.6, zorder=3)
+ax.set_xticks(x, [short.get(i, i) for i in ret_rows.index]); ax.tick_params(axis="x", length=0)
+ax.yaxis.set_major_formatter(pct_axis)
+h, l = ax.get_legend_handles_labels()
+legend_top(ax, h, l, ncol=4)
+ax.set_title("Return in stress periods")
 fig.savefig("fig4_stress_periods.png")
 plt.show()"""))
 
