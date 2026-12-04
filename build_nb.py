@@ -20,7 +20,7 @@ Magnus Langekjend Monstad (78628), Fredrik Emil Stang Rydin (78032), Markus Gard
 No files need uploading: data is downloaded through the Yahoo Finance (`yfinance`) and FRED APIs,
 and the cell below writes `strategy.py`, the module that holds all calculations.
 The same `strategy.py` powers the Streamlit app, so app and notebook give identical numbers.
-Figures are saved as 300-dpi PNG files and tables as CSV/Excel; the last cell zips them.
+Figures are saved as 300-dpi PNG files and tables as CSV/Excel; the last cell zips them for download.
 
 **Sample:** 3 Jan 2005 – 31 Dec 2025, daily data (set in `START` / `END`).
 
@@ -385,7 +385,7 @@ transaction costs and sample period, or switch the signal off, and see performan
 
 C.append(md("""## 9. Export for the prospectus
 All figures (300-dpi PNG) and tables (CSV, plus one Excel file with a sheet per table) go into the folder
-`prospectus_exports` and are zipped; download the zip from the folder icon on the left in Colab."""))
+`prospectus_exports` and are zipped. In Colab the zip downloads automatically; otherwise use the folder icon."""))
 C.append(code("""import os, glob, shutil
 out = "prospectus_exports"
 os.makedirs(out, exist_ok=True)
@@ -404,12 +404,11 @@ for png in glob.glob("fig*.png"):
     shutil.copy(png, out)
 shutil.make_archive(out, "zip", out)
 print(sorted(os.listdir(out)))
-DOWNLOAD_ZIP = False          # set to True to download the zip automatically in Colab
-if DOWNLOAD_ZIP:
+try:
     from google.colab import files
     files.download(out + ".zip")
-else:
-    print("Saved", out + ".zip", "- download it from the folder icon on the left in Colab.")"""))
+except ImportError:
+    print("Not in Colab: the files are in", os.path.abspath(out))"""))
 
 nb.cells = C
 nb.metadata = {"kernelspec": {"name": "python3", "display_name": "Python 3"},
