@@ -24,15 +24,22 @@ Figures are saved as 300-dpi PNG files and tables as CSV/Excel; the last cell zi
 
 **Sample:** 3 Jan 2005 – 31 Dec 2025, daily data (set in `START` / `END`).
 
-**Generative-AI disclosure.** We used Claude (Anthropic) to brainstorm and compare possible strategies, to
-explain financial concepts and the assignment requirements, to structure the strategy specification, to write and
-debug the code in this notebook, `strategy.py` and the Streamlit app, and to draft and revise the prospectus.
-ChatGPT (OpenAI) was used to edit the prospectus and Grammarly to check grammar and spelling. The group chose,
-discussed and justified the strategy itself. *How outputs were checked:* the notebook is run end to end in a fresh
-Colab session; formulas were compared with the lecture notebooks; every performance measure is recomputed with the
-independent `quantstats` package (section 5); eight automatic model checks must pass (section 5); the app imports
-this exact `strategy.py`, and its default results were compared with this notebook; every number in the prospectus
-was matched to this notebook."""))
+**Declaration of generative-AI use**
+
+We used Claude (Anthropic) to brainstorm and compare possible strategies, to explain financial concepts and the
+assignment requirements, to structure the strategy specification, to write and debug the code and the app, and to
+draft and revise the prospectus. Grammarly was used to check grammar and spelling.
+
+The code in this notebook, `strategy.py` and the optional Streamlit app was developed together with Claude
+(Anthropic), which we used when writing, debugging and deploying the code. Claude was also used to explain methods
+and improve wording. AI also took part in the discussions behind three design choices: IWF instead of QQQ as the
+growth ETF, the rolling 20-year top-quartile threshold for the signal, and the 90-day publication lag. The group
+made these decisions and justifies them in the prospectus.
+
+*How outputs were checked:* every performance measure is recomputed with the independent `quantstats` package
+(section 5); alpha and beta match an OLS regression; eight automatic model checks must pass (section 5); the app
+imports this exact `strategy.py`, and its default results were compared with this notebook; group members reviewed
+the code and the results."""))
 
 C.append(md("## 0. Setup"))
 C.append(code("""# Pinned versions so the notebook downloads and computes the same way every time
