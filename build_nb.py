@@ -20,18 +20,19 @@ Magnus Langekjend Monstad (78628), Fredrik Emil Stang Rydin (78032), Markus Gard
 No files need uploading: data is downloaded through the Yahoo Finance (`yfinance`) and FRED APIs,
 and the cell below writes `strategy.py`, the module that holds all calculations.
 The same `strategy.py` powers the Streamlit app, so app and notebook give identical numbers.
-Figures are saved as 300-dpi PNG files and tables as CSV/Excel; the last cell zips them for download.
+Figures are saved as 300-dpi PNG files and tables as CSV/Excel; the last cell zips them.
 
 **Sample:** 3 Jan 2005 – 31 Dec 2025, daily data (set in `START` / `END`).
 
-**Generative-AI disclosure.** *Tools:* Claude (Anthropic). *Purpose:* writing and debugging the Python code
-in this notebook and `strategy.py`, building and deploying the optional Streamlit app, explaining methods, and
-help with wording. AI was also used in discussions that led to three design choices: IWF instead of QQQ as the
-growth ETF, the rolling 20-year top-quartile threshold for the signal, and the 90-day publication lag; the group
-made and justifies these decisions. *How outputs were checked:* every performance measure is recomputed with the
-independent `quantstats` package (section 5); alpha and beta match an OLS regression; eight automatic model
-checks must pass (section 5); the app imports this exact `strategy.py`, and its default results were compared
-with this notebook; group members reviewed the code and the results."""))
+**Generative-AI disclosure.** We used Claude (Anthropic) to brainstorm and compare possible strategies, to
+explain financial concepts and the assignment requirements, to structure the strategy specification, to write and
+debug the code in this notebook, `strategy.py` and the Streamlit app, and to draft and revise the prospectus.
+ChatGPT (OpenAI) was used to edit the prospectus and Grammarly to check grammar and spelling. The group chose,
+discussed and justified the strategy itself. *How outputs were checked:* the notebook is run end to end in a fresh
+Colab session; formulas were compared with the lecture notebooks; every performance measure is recomputed with the
+independent `quantstats` package (section 5); eight automatic model checks must pass (section 5); the app imports
+this exact `strategy.py`, and its default results were compared with this notebook; every number in the prospectus
+was matched to this notebook."""))
 
 C.append(md("## 0. Setup"))
 C.append(code("""# Pinned versions so the notebook downloads and computes the same way every time
@@ -71,16 +72,16 @@ def house_style():
         "xtick.major.size": 3, "ytick.major.size": 0, "legend.frameon": False, "legend.fontsize": 8,
         "lines.solid_capstyle": "round"})
 
-def shade_defensive(ax, signal):
+def shade_defensive(ax, signal, alpha=0.05):
     \"\"\"One grey band per run of consecutive defensive years (no seams between years).\"\"\"
     start = None
     for d, reg in signal["regime"].items():
         if reg == "defensive" and start is None:
             start = d
         elif reg != "defensive" and start is not None:
-            ax.axvspan(start, d, color=SHADE, alpha=0.05, lw=0); start = None
+            ax.axvspan(start, d, color=SHADE, alpha=alpha, lw=0); start = None
     if start is not None:
-        ax.axvspan(start, signal.index[-1] + pd.DateOffset(years=1), color=SHADE, alpha=0.05, lw=0)
+        ax.axvspan(start, signal.index[-1] + pd.DateOffset(years=1), color=SHADE, alpha=alpha, lw=0)
 
 LINE_WIDTH = {"Strategy": 0.9, "Signal off": 0.65, "70/30 SPY/AGG": 0.6, "SPY": 0.6}   # thin: daily data
 DASH = (0, (3, 1.5))
@@ -225,15 +226,33 @@ C.append(code("""wealth = s.cumulative(rets)
 print("Start values:", wealth.iloc[0].to_dict(), "on", wealth.index[0].date(), "(before the initial purchase)")
 
 house_style()
-fig, ax = plt.subplots(figsize=FIGSIZE)
-shade_defensive(ax, signal)
-plot_lines(ax, wealth[ORDER[::-1]])                     # strategy drawn last, on top
-ax.axhline(1, color="#9AA0A8", lw=0.6)
-ax.set_ylim(0, wealth.max().max() * 1.05); ax.set_xlim(wealth.index[0], wealth.index[-1])
+fig, ax = plt.subplots(figsize=(7.2, 3.7))
+shade_defensive(ax, signal, alpha=0.04)
+# the strategy as a filled area with a crisp edge; the comparison series as thin lines
+ax.fill_between(wealth.index, wealth["Strategy"], 0, color=COLORS["Strategy"], alpha=0.20, lw=0, zorder=2)
+ax.plot(wealth.index, wealth["Strategy"], color=COLORS["Strategy"], lw=1.1, zorder=6)
+for z, c in enumerate(["SPY", "70/30 SPY/AGG", "Signal off"]):
+    ax.plot(wealth.index, wealth[c], color=COLORS[c], lw=0.6, ls=DASH if c == "Signal off" else "-", zorder=3 + z)
+# regime changes: dotted line, label at the top and a marker on the strategy line
+ymax = wealth.max().max() * 1.12
+regime = signal["regime"]
+for d, reg in regime[regime != regime.shift()].iloc[1:].items():
+    d0 = wealth.index[wealth.index.get_indexer([d], method="bfill")[0]]
+    ax.axvline(d0, color=MUTED, lw=0.7, ls=(0, (1, 1.5)), zorder=1)
+    ax.scatter([d0], [wealth.loc[d0, "Strategy"]], s=30, color="white", edgecolor=COLORS["Strategy"],
+               linewidth=1.3, zorder=8)
+    ax.annotate(f"{d0:%b %Y}\\n→ {reg}", xy=(d0, ymax * 0.97), xytext=(4, 0), textcoords="offset points",
+                va="top", fontsize=7.5, color=INK, fontweight="bold")
+ax.set_ylim(0, ymax); ax.set_xlim(wealth.index[0], wealth.index[-1])
 ax.set_ylabel("Value of 1 USD invested (start = 1)")
 year_axis(ax)
 end_labels(ax, wealth.iloc[-1], lambda v: f"{v:.2f}", min_gap=wealth.max().max() * 0.045)
-legend_top(ax, [line_key(c) for c in ORDER] + [Patch(color=SHADE, alpha=0.12)], ORDER + ["Defensive years"])
+keys = ([Patch(facecolor=COLORS["Strategy"], alpha=0.35, edgecolor=COLORS["Strategy"])]
+        + [line_key(c) for c in ORDER[1:]]
+        + [Line2D([], [], marker="o", color="white", markeredgecolor=COLORS["Strategy"], markeredgewidth=1.3,
+                  lw=0, markersize=6), Patch(color=SHADE, alpha=0.10)])
+ax.legend(keys, ORDER + ["Regime change", "Defensive years"], ncol=6, loc="lower left", bbox_to_anchor=(0, 1.0),
+          borderaxespad=0.3, handlelength=2.0, columnspacing=1.1, fontsize=7.6)
 ax.set_title(f"Growth of 1 USD, {wealth.index[1]:%b %Y} – {wealth.index[-1]:%b %Y}")
 fig.savefig("fig1_cumulative.png")
 plt.show()
@@ -359,7 +378,7 @@ transaction costs and sample period, or switch the signal off, and see performan
 
 C.append(md("""## 9. Export for the prospectus
 All figures (300-dpi PNG) and tables (CSV, plus one Excel file with a sheet per table) go into the folder
-`prospectus_exports` and are zipped. In Colab the zip downloads automatically; otherwise use the folder icon."""))
+`prospectus_exports` and are zipped; download the zip from the folder icon on the left in Colab."""))
 C.append(code("""import os, glob, shutil
 out = "prospectus_exports"
 os.makedirs(out, exist_ok=True)
@@ -378,11 +397,12 @@ for png in glob.glob("fig*.png"):
     shutil.copy(png, out)
 shutil.make_archive(out, "zip", out)
 print(sorted(os.listdir(out)))
-try:
+DOWNLOAD_ZIP = False          # set to True to download the zip automatically in Colab
+if DOWNLOAD_ZIP:
     from google.colab import files
     files.download(out + ".zip")
-except ImportError:
-    print("Not in Colab: the files are in", os.path.abspath(out))"""))
+else:
+    print("Saved", out + ".zip", "- download it from the folder icon on the left in Colab.")"""))
 
 nb.cells = C
 nb.metadata = {"kernelspec": {"name": "python3", "display_name": "Python 3"},
